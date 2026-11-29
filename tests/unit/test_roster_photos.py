@@ -130,6 +130,18 @@ class RosterPhotoTests(CourseTestCase):
             self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).data, b"jpeg")
         self.assertEqual(request.call_count, 2)
 
+    def test_an_empty_photo_from_c1c_means_no_photo_and_is_not_cached(self):
+        self.use_real_c1c()
+        with patch("server.c1c_service.requests.get") as request, \
+                self.assertLogs("sections.c1c", "INFO") as logs:
+            request.return_value.status_code = 200
+            request.return_value.content = b""
+            self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).status_code, 404)
+            self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).status_code, 404)
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(logs.records[-1].levelname, "WARNING")
+        self.assertIn("c1c_photo empty", logs.output[-1])
+
     def test_made_up_photos_are_not_cached(self):
         self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).status_code, 200)
         self.assertIsNone(cache_store.get(cache_key_photo("3030000000")))

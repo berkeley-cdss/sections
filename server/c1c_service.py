@@ -71,6 +71,9 @@ def get_photo(sid: str) -> tuple[bytes, str] | None:
     c1c_log.log(level, "c1c_photo status=%d ms=%.1f", response.status_code, elapsed_ms)
     if response.status_code != 200:
         return None
+    if not response.content:
+        c1c_log.warning("c1c_photo empty status=200 ms=%.1f", elapsed_ms)
+        return None
     cache_store.set(cache_key_photo(sid), response.content, timeout=config["C1C_PHOTO_CACHE_LIFE"])
     return response.content, "image/jpeg"
 
