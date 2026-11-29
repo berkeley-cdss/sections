@@ -1284,7 +1284,7 @@ def create_state_client(app: flask.Flask):
             abort(404)
         image, content_type = photo
         response = flask.Response(image, mimetype=content_type)
-        response.headers["Cache-Control"] = "private, max-age=3600"
+        response.headers["Cache-Control"] = "private, max-age=604800"
         return response
 
     @api

@@ -105,9 +105,9 @@ def load_config(app: flask.Flask):
         # since staff open each section about weekly (seating keeps them 90 days).
         # Restarting the server clears them sooner.
         C1C_PHOTO_CACHE_LIFE=int(os.getenv("C1C_PHOTO_CACHE_LIFE") or 3600 * 24 * 10),
-        # Photos are saved as files in .cache, as in seating. Past 500 of them
-        # (Flask-Caching's default limit), the oldest are removed.
-        CACHE_TYPE="FileSystemCache",
+        # Photos are saved as files in .cache, as in seating. Past 5,000 of them
+        # (shared by all courses), the oldest are removed.
+        CACHE_TYPE="FileSystemCache", CACHE_THRESHOLD=5000,
         CACHE_DIR=".cache",
         PERMANENT_SESSION_LIFETIME=7200,
         SESSION_COOKIE_HTTPONLY=True,

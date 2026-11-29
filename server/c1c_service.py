@@ -1,4 +1,4 @@
-"""Student photos from the Cal 1 Card office's API (C1C), for roster photos (#4).
+"""Student photos from the Cal 1 Card office's API (C1C), for roster photos.
 
 Works like seating's server/services/c1c/__init__.py, which has used this API
 since 2024, and takes the same settings. C1C only answers requests from
@@ -46,7 +46,7 @@ def get_photo(sid: str) -> tuple[bytes, str] | None:
     config = current_app.config
     if config.get("MOCK_C1C"):
         return fake_photo(sid)
-    if not config.get("C1C_API_DOMAIN"):
+    if not config.get("C1C_API_DOMAIN") or not config.get("C1C_API_USERNAME") or not config.get("C1C_API_PASSWORD"):
         return None
     cached_photo = cache_store.get(cache_key_photo(sid))
     if cached_photo is not None:

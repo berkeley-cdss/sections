@@ -23,7 +23,7 @@ class RosterPhotoTests(CourseTestCase):
         response = self.get(PHOTO_URL.format(self.known_id))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.mimetype, "image/svg+xml")
-        self.assertEqual(response.headers["Cache-Control"], "private, max-age=3600")
+        self.assertEqual(response.headers["Cache-Control"], "private, max-age=604800")
 
     def test_students_cannot_see_photos(self):
         self.sign_in(self.known)
@@ -75,6 +75,15 @@ class RosterPhotoTests(CourseTestCase):
         request.assert_called_once_with(
             "https://c1c.test/c1c-api/v1/photo/3030000000", auth=("user", "password"),
             proxies={"http": "http://proxy.test", "https": "http://proxy.test"}, timeout=(3, 5))
+
+    def test_c1c_is_not_asked_without_a_username_or_password(self):
+        for missing_setting in ("C1C_API_USERNAME", "C1C_API_PASSWORD"):
+            with self.subTest(missing_setting):
+                self.use_real_c1c()
+                self.app.config[missing_setting] = None
+                with patch("server.c1c_service.requests.get") as request:
+                    self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).status_code, 404)
+                request.assert_not_called()
 
     def test_c1c_errors_and_timeouts_mean_no_photo(self):
         self.use_real_c1c()
