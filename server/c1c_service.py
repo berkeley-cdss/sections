@@ -8,6 +8,7 @@ allowlisted addresses, so requests go through C1C_PROXY_URL when it's set.
 import logging
 import re
 import sys
+import threading
 import time
 
 import requests
@@ -20,6 +21,17 @@ from server.cache import cache_key_photo, cache_store
 # slow C1C mustn't hold the server's threads for long; the roster shows the
 # placeholder instead.
 TIMEOUT = (3, 5)
+
+# At most this many C1C calls run at once, so a slow C1C can't take all of
+# gunicorn's threads (GUNICORN_THREADS in the Dockerfile, 8): keep it below that.
+# A photo that finds no free slot shows the placeholder instead of waiting.
+MAX_C1C_CALLS = 4
+c1c_slots = threading.BoundedSemaphore(MAX_C1C_CALLS)
+
+# After C1C fails, photos skip it for this many seconds and show the placeholder.
+PAUSE_AFTER_FAILURE = 60
+# The time.monotonic() at which C1C may be asked again.
+c1c_paused_until = 0.0
 
 # One line per call to C1C: its status (or error) and how long it took. Its own
 # handler at INFO, like audit_log in api_keys.py, because the app's logger drops
@@ -37,7 +49,7 @@ if not c1c_log.handlers:
 # Output: (image bytes, content type), or None if there's no photo.
 # Description: Development uses a made-up picture (fake_photo) unless
 # MOCK_C1C=false. Real photos are kept in cache_store, so reloads skip C1C. With
-# no C1C settings, or if C1C fails, there's no photo and nothing is cached.
+# no C1C settings, or if C1C fails, is paused or is busy, there's no photo.
 def get_photo(sid: str) -> tuple[bytes, str] | None:
     # As in seating: the SID goes into C1C's URL, so anything but digits (like
     # "../") could send the request to a different C1C address.
@@ -51,6 +63,26 @@ def get_photo(sid: str) -> tuple[bytes, str] | None:
     cached_photo = cache_store.get(cache_key_photo(sid))
     if cached_photo is not None:
         return cached_photo, "image/jpeg"
+    # Skip C1C while it's paused after a failure, or when MAX_C1C_CALLS calls are
+    # already running. None means the roster shows the placeholder photo.
+    if time.monotonic() < c1c_paused_until or not c1c_slots.acquire(blocking=False):
+        return None
+    try:
+        photo = ask_c1c(sid)
+    finally:
+        c1c_slots.release()
+    if photo is None:
+        return None
+    cache_store.set(cache_key_photo(sid), photo, timeout=config["C1C_PHOTO_CACHE_LIFE"])
+    return photo, "image/jpeg"
+
+
+# Input: sid, a student's ID number.
+# Output: the photo's bytes, or None if C1C has no photo, sends an empty one, or fails.
+# Description: Asks C1C once, and logs its status (or error) and how long it
+# took. Pauses C1C after an error or a status other than 200 or 404.
+def ask_c1c(sid: str) -> bytes | None:
+    config = current_app.config
     proxy_url = config.get("C1C_PROXY_URL")
     started_at = time.perf_counter()
     try:
@@ -64,18 +96,29 @@ def get_photo(sid: str) -> tuple[bytes, str] | None:
         elapsed_ms = (time.perf_counter() - started_at) * 1000
         # Only the error's type (like ReadTimeout): its message has the URL, which has the SID.
         c1c_log.warning("c1c_photo error=%s ms=%.1f", type(error).__name__, elapsed_ms)
+        pause_c1c()
         return None
     elapsed_ms = (time.perf_counter() - started_at) * 1000
     # 200 is a photo and 404 (we expect) a student without one; others need a look.
     level = logging.INFO if response.status_code in (200, 404) else logging.WARNING
     c1c_log.log(level, "c1c_photo status=%d ms=%.1f", response.status_code, elapsed_ms)
+    if response.status_code not in (200, 404):
+        pause_c1c()
     if response.status_code != 200:
         return None
     if not response.content:
         c1c_log.warning("c1c_photo empty status=200 ms=%.1f", elapsed_ms)
         return None
-    cache_store.set(cache_key_photo(sid), response.content, timeout=config["C1C_PHOTO_CACHE_LIFE"])
-    return response.content, "image/jpeg"
+    return response.content
+
+
+# Input/Output: none; sets c1c_paused_until.
+# Description: Called when C1C fails or answers with an error status. Photos
+# skip C1C for the next PAUSE_AFTER_FAILURE seconds, then C1C is tried again.
+def pause_c1c():
+    global c1c_paused_until
+    c1c_paused_until = time.monotonic() + PAUSE_AFTER_FAILURE
+    c1c_log.warning("c1c_paused seconds=%d", PAUSE_AFTER_FAILURE)
 
 
 # Input: sid, a student's ID number.

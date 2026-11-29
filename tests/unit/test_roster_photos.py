@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import requests
 
+from server import c1c_service
 from server.cache import cache_key_photo, cache_store
 from server.models import User, db
 from tests.unit.support import CS61A, DATA8, CourseTestCase
@@ -16,6 +17,7 @@ class RosterPhotoTests(CourseTestCase):
 
     def setUp(self):
         super().setUp()
+        c1c_service.c1c_paused_until = 0.0
         db.session.get(User, self.known_id).sid = "3030000000"
         db.session.commit()
 
@@ -85,11 +87,40 @@ class RosterPhotoTests(CourseTestCase):
                     self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).status_code, 404)
                 request.assert_not_called()
 
+    def test_c1c_is_skipped_when_every_slot_is_in_use(self):
+        self.use_real_c1c()
+        for _ in range(c1c_service.MAX_C1C_CALLS):
+            c1c_service.c1c_slots.acquire()
+        try:
+            with patch("server.c1c_service.requests.get") as request:
+                self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).status_code, 404)
+            request.assert_not_called()
+        finally:
+            for _ in range(c1c_service.MAX_C1C_CALLS):
+                c1c_service.c1c_slots.release()
+
+    def test_c1c_is_skipped_for_a_minute_after_it_fails(self):
+        self.use_real_c1c()
+        with patch("server.c1c_service.requests.get") as request, \
+                patch("server.c1c_service.time.monotonic") as clock:
+            clock.return_value = 1000
+            request.return_value.status_code = 500
+            self.get(PHOTO_URL.format(self.known_id))
+            request.return_value.status_code = 200
+            request.return_value.content = b"jpeg"
+            clock.return_value = 1000 + 59
+            self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).status_code, 404)
+            self.assertEqual(request.call_count, 1)
+            clock.return_value = 1000 + 60
+            self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).data, b"jpeg")
+        self.assertEqual(request.call_count, 2)
+
     def test_c1c_errors_and_timeouts_mean_no_photo(self):
         self.use_real_c1c()
         with patch("server.c1c_service.requests.get") as request:
             request.return_value.status_code = 500
             self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).status_code, 404)
+            c1c_service.c1c_paused_until = 0.0  # end the 500's pause, so the timeout reaches C1C
             request.side_effect = requests.Timeout()
             self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).status_code, 404)
 
@@ -174,10 +205,12 @@ class RosterPhotoTests(CourseTestCase):
                 self.assertLogs("sections.c1c", "INFO") as logs:
             request.return_value.status_code = 407
             self.get(PHOTO_URL.format(self.known_id))
+            c1c_service.c1c_paused_until = 0.0  # end the 407's pause, so the timeout reaches C1C
             # requests' own error messages include the URL, and so the SID.
             request.side_effect = requests.ReadTimeout("/c1c-api/v1/photo/3030000000 timed out")
             self.get(PHOTO_URL.format(self.known_id))
-        self.assertEqual([record.levelname for record in logs.records], ["WARNING", "WARNING"])
+        self.assertEqual([record.levelname for record in logs.records], ["WARNING"] * 4)
         self.assertIn("c1c_photo status=407 ms=", logs.output[0])
-        self.assertIn("c1c_photo error=ReadTimeout ms=", logs.output[1])
+        self.assertIn("c1c_paused seconds=60", logs.output[1])
+        self.assertIn("c1c_photo error=ReadTimeout ms=", logs.output[2])
         self.assertNotIn("3030000000", "\n".join(logs.output))
