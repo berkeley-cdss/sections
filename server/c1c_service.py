@@ -47,9 +47,9 @@ if not c1c_log.handlers:
 
 # Input: sid, a student's ID number.
 # Output: (image bytes, content type), or None if there's no photo.
-# Description: Development uses a made-up picture (fake_photo) unless
-# MOCK_C1C=false. Real photos are kept in cache_store, so reloads skip C1C. With
-# no C1C settings, or if C1C fails, is paused or is busy, there's no photo.
+# Description: Development uses a made-up picture (fake_photo) unless MOCK_C1C=false.
+# Real photos are kept in cache_store with their content type, so reloads skip C1C.
+# With no C1C settings, or if C1C fails, is paused or is busy, there's no photo.
 def get_photo(sid: str) -> tuple[bytes, str] | None:
     # As in seating: the SID goes into C1C's URL, so anything but digits (like
     # "../") could send the request to a different C1C address.
@@ -62,7 +62,7 @@ def get_photo(sid: str) -> tuple[bytes, str] | None:
         return None
     cached_photo = cache_store.get(cache_key_photo(sid))
     if cached_photo is not None:
-        return cached_photo, "image/jpeg"
+        return cached_photo
     # Skip C1C while it's paused after a failure, or when MAX_C1C_CALLS calls are
     # already running. None means the roster shows the placeholder photo.
     if time.monotonic() < c1c_paused_until or not c1c_slots.acquire(blocking=False):
@@ -74,14 +74,15 @@ def get_photo(sid: str) -> tuple[bytes, str] | None:
     if photo is None:
         return None
     cache_store.set(cache_key_photo(sid), photo, timeout=config["C1C_PHOTO_CACHE_LIFE"])
-    return photo, "image/jpeg"
+    return photo
 
 
 # Input: sid, a student's ID number.
-# Output: the photo's bytes, or None if C1C has no photo, sends an empty one, or fails.
+# Output: (photo bytes, C1C's content type), or None if C1C has no photo, fails,
+# or sends an empty photo or something that isn't an image (like an error page).
 # Description: Asks C1C once, and logs its status (or error) and how long it
 # took. Pauses C1C after an error or a status other than 200 or 404.
-def ask_c1c(sid: str) -> bytes | None:
+def ask_c1c(sid: str) -> tuple[bytes, str] | None:
     config = current_app.config
     proxy_url = config.get("C1C_PROXY_URL")
     started_at = time.perf_counter()
@@ -109,7 +110,13 @@ def ask_c1c(sid: str) -> bytes | None:
     if not response.content:
         c1c_log.warning("c1c_photo empty status=200 ms=%.1f", elapsed_ms)
         return None
-    return response.content
+    # A proxy or C1C can answer 200 with an HTML or JSON error page; don't keep
+    # that as the student's photo.
+    content_type = response.headers.get("Content-Type", "")
+    if not content_type.startswith("image/"):
+        c1c_log.warning("c1c_photo not_image type=%s ms=%.1f", content_type or "none", elapsed_ms)
+        return None
+    return response.content, content_type
 
 
 # Input/Output: none; sets c1c_paused_until.

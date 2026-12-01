@@ -71,6 +71,7 @@ class RosterPhotoTests(CourseTestCase):
         with patch("server.c1c_service.requests.get") as request:
             request.return_value.status_code = 200
             request.return_value.content = b"jpeg"
+            request.return_value.headers = {"Content-Type": "image/jpeg"}
             response = self.get(PHOTO_URL.format(self.known_id))
         self.assertEqual((response.status_code, response.mimetype, response.data),
                          (200, "image/jpeg", b"jpeg"))
@@ -108,6 +109,7 @@ class RosterPhotoTests(CourseTestCase):
             self.get(PHOTO_URL.format(self.known_id))
             request.return_value.status_code = 200
             request.return_value.content = b"jpeg"
+            request.return_value.headers = {"Content-Type": "image/jpeg"}
             clock.return_value = 1000 + 59
             self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).status_code, 404)
             self.assertEqual(request.call_count, 1)
@@ -129,6 +131,7 @@ class RosterPhotoTests(CourseTestCase):
         with patch("server.c1c_service.requests.get") as request:
             request.return_value.status_code = 200
             request.return_value.content = b"jpeg"
+            request.return_value.headers = {"Content-Type": "image/jpeg"}
             self.get(PHOTO_URL.format(self.known_id))
             response = self.get(PHOTO_URL.format(self.known_id))
         self.assertEqual((response.status_code, response.mimetype, response.data),
@@ -142,6 +145,7 @@ class RosterPhotoTests(CourseTestCase):
                 patch("cachelib.simple.time") as clock:
             request.return_value.status_code = 200
             request.return_value.content = b"jpeg"
+            request.return_value.headers = {"Content-Type": "image/jpeg"}
             clock.return_value = 1000
             self.get(PHOTO_URL.format(self.known_id))
             clock.return_value = 1000 + 59
@@ -158,6 +162,7 @@ class RosterPhotoTests(CourseTestCase):
             self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).status_code, 404)
             request.return_value.status_code = 200
             request.return_value.content = b"jpeg"
+            request.return_value.headers = {"Content-Type": "image/jpeg"}
             self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).data, b"jpeg")
         self.assertEqual(request.call_count, 2)
 
@@ -173,6 +178,34 @@ class RosterPhotoTests(CourseTestCase):
         self.assertEqual(logs.records[-1].levelname, "WARNING")
         self.assertIn("c1c_photo empty", logs.output[-1])
 
+    def test_a_reply_from_c1c_that_is_not_an_image_means_no_photo_and_is_not_cached(self):
+        for content_type, logged_type in (("text/html", "text/html"), (None, "none")):
+            with self.subTest(content_type):
+                self.use_real_c1c()
+                with patch("server.c1c_service.requests.get") as request, \
+                        self.assertLogs("sections.c1c", "INFO") as logs:
+                    request.return_value.status_code = 200
+                    request.return_value.content = b"<html>Proxy error</html>"
+                    request.return_value.headers = {"Content-Type": content_type} if content_type else {}
+                    self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).status_code, 404)
+                    self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).status_code, 404)
+                self.assertEqual(request.call_count, 2)
+                self.assertEqual(logs.records[-1].levelname, "WARNING")
+                self.assertIn(f"c1c_photo not_image type={logged_type} ms=", logs.output[-1])
+
+    def test_the_photo_is_sent_with_the_content_type_c1c_gave_it(self):
+        self.use_real_c1c()
+        with patch("server.c1c_service.requests.get") as request:
+            request.return_value.status_code = 200
+            request.return_value.content = b"png"
+            request.return_value.headers = {"Content-Type": "image/png"}
+            first_response = self.get(PHOTO_URL.format(self.known_id))
+            cached_response = self.get(PHOTO_URL.format(self.known_id))
+        request.assert_called_once()
+        for response in (first_response, cached_response):
+            self.assertEqual((response.status_code, response.mimetype, response.data),
+                             (200, "image/png", b"png"))
+
     def test_made_up_photos_are_not_cached(self):
         self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).status_code, 200)
         self.assertIsNone(cache_store.get(cache_key_photo("3030000000")))
@@ -185,6 +218,7 @@ class RosterPhotoTests(CourseTestCase):
             self.get(PHOTO_URL.format(self.known_id))
             request.return_value.status_code = 200
             request.return_value.content = b"jpeg"
+            request.return_value.headers = {"Content-Type": "image/jpeg"}
             self.get(PHOTO_URL.format(self.known_id))
         self.assertEqual([record.levelname for record in logs.records], ["INFO", "INFO"])
         self.assertRegex(logs.output[0], r"c1c_photo status=404 ms=\d+\.\d$")
@@ -195,6 +229,7 @@ class RosterPhotoTests(CourseTestCase):
         with patch("server.c1c_service.requests.get") as request:
             request.return_value.status_code = 200
             request.return_value.content = b"jpeg"
+            request.return_value.headers = {"Content-Type": "image/jpeg"}
             self.get(PHOTO_URL.format(self.known_id))
             with self.assertNoLogs("sections.c1c"):
                 self.get(PHOTO_URL.format(self.known_id))
