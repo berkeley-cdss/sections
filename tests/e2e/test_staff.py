@@ -1,5 +1,8 @@
 """Staff taking attendance and managing a section's roster."""
 
+import threading
+import time
+
 from server.models import Attendance, AttendanceStatus, Section, Session, User
 from tests.browser import LAB_ID, OFFERING, STUDENT, STUDENT_ID, TA, TEACHER
 
@@ -27,6 +30,50 @@ def test_ta_takes_attendance_and_the_student_sees_it(site, database):
     rows = site.driver.find_elements("css selector", "table tbody tr")
     statuses = sorted(row.find_element("css selector", ".btn-success, .btn-danger").text for row in rows)
     assert statuses == ["Absent", "Present"]
+
+
+def slow_set_attendance(site, monkeypatch, delay=1.0):
+    """Make the server wait ``delay`` seconds before each set_attendance, as a
+    busy server might. Returns a function giving how many it hasn't answered."""
+    view = site.app.view_functions["offering.set_attendance"]
+    lock, waiting = threading.Lock(), [0]
+
+    def slow(*args, **kwargs):
+        with lock:
+            waiting[0] += 1
+        try:
+            time.sleep(delay)
+            return view(*args, **kwargs)
+        finally:
+            with lock:
+                waiting[0] -= 1
+
+    monkeypatch.setitem(site.app.view_functions, "offering.set_attendance", slow)
+    return lambda: waiting[0]
+
+
+def test_attendance_clicks_show_at_once_and_save_in_order(site, database, monkeypatch):
+    site.visit(f"{OFFERING}/section/{LAB_ID}", TA)
+    site.click("Start Session")
+    site.wait(lambda: not site.has_text("(not started)"))
+    unanswered = slow_set_attendance(site, monkeypatch)
+
+    def shown():
+        card = site.card("Jimmy Xu")
+        return [status for status in ("Present", "Excused", "Absent")
+                if "outline" not in site.button(status, card).get_attribute("class")]
+
+    for status in ("Absent", "Excused", "Present", "Absent"):
+        site.button(status, site.card("Jimmy Xu")).click()
+    # Shown at once, though the server takes seconds to answer all four.
+    assert shown() == ["Absent"]
+    site.wait(lambda: unanswered() > 0)
+    # Earlier clicks' answers, arriving meanwhile, don't show their status again.
+    while unanswered() > 0:
+        assert shown() == ["Absent"]
+    site.wait(lambda: attendance_of(database) == [AttendanceStatus.present, AttendanceStatus.absent])
+    time.sleep(0.5)  # for the last answer to reach the page
+    assert shown() == ["Absent"]
 
 
 def test_teacher_adds_and_removes_students_from_the_roster(site, database):
