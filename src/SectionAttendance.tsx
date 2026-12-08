@@ -7,6 +7,7 @@ import { canEditSection } from "./models";
 import type { SectionDetails } from "./models";
 import SessionAttendance from "./SessionAttendance";
 import StateContext from "./StateContext";
+import useAttendanceQueue from "./useAttendanceQueue";
 
 type Props = {
   section: SectionDetails;
@@ -15,6 +16,8 @@ type Props = {
 export default function SectionAttendance({ section }: Props) {
   const { currentUser } = useContext(StateContext);
   const [adding, setAdding] = useState(false);
+  // One queue for all of the page's sessions, so changes are saved in order.
+  const attendance = useAttendanceQueue();
 
   if (!canEditSection(currentUser, section)) {
     // Past sessions, read-only; there's nothing to start or add.
@@ -28,7 +31,12 @@ export default function SectionAttendance({ section }: Props) {
           .slice()
           .reverse()
           .map((session) => (
-            <SessionAttendance key={session.startTime} session={session} section={section} />
+            <SessionAttendance
+              key={session.startTime}
+              session={session}
+              section={section}
+              attendance={attendance}
+            />
           ))}
       </>
     );
@@ -36,7 +44,7 @@ export default function SectionAttendance({ section }: Props) {
 
   return (
     <>
-      <SessionAttendance section={section} />
+      <SessionAttendance section={section} attendance={attendance} />
       {section.sessions
         .slice()
         .reverse()
@@ -45,6 +53,7 @@ export default function SectionAttendance({ section }: Props) {
             key={session.startTime}
             session={session}
             section={section}
+            attendance={attendance}
           />
         ))}
       <p>
