@@ -7,6 +7,7 @@ project's Cloud NAT, which C1C allowlists, so anywhere else C1C turns them away.
 """
 
 import logging
+import math
 import re
 import sys
 import threading
@@ -34,6 +35,20 @@ PAUSE_AFTER_FAILURE = 60
 # The time.monotonic() at which C1C may be asked again.
 c1c_paused_until = 0.0
 
+# Seconds a photo that found every C1C slot in use should wait before asking again.
+RETRY_WHEN_BUSY = 5
+
+
+class TryLater(Exception):
+    """C1C was busy, paused or failing, so it's unknown whether the student
+    has a photo: ask again in ``retry_after`` seconds. Unlike None ("no photo"),
+    the browser keeps retrying."""
+
+    def __init__(self, retry_after: int):
+        super().__init__(f"try again in {retry_after} seconds")
+        self.retry_after = retry_after
+
+
 # One line per call to C1C: its status (or error) and how long it took. Its own
 # handler at INFO, like audit_log in api_keys.py, because the app's logger drops
 # INFO lines outside debug mode. Never logs the SID.
@@ -50,7 +65,8 @@ if not c1c_log.handlers:
 # Output: (image bytes, content type), or None if there's no photo.
 # Description: Development uses a made-up picture (fake_photo) unless MOCK_C1C=false.
 # Real photos are kept in cache_store with their content type, so reloads skip C1C.
-# With no C1C settings, or if C1C fails, is paused or is busy, there's no photo.
+# With no C1C settings there's no photo. Raises TryLater if C1C fails, is paused
+# or is busy, since then the student may still have one.
 def get_photo(sid: str) -> tuple[bytes, str] | None:
     # As in seating: the SID goes into C1C's URL, so anything but digits (like
     # "../") could send the request to a different C1C address.
@@ -65,9 +81,12 @@ def get_photo(sid: str) -> tuple[bytes, str] | None:
     if cached_photo is not None:
         return cached_photo
     # Skip C1C while it's paused after a failure, or when MAX_C1C_CALLS calls are
-    # already running. None means the roster shows the placeholder photo.
-    if time.monotonic() < c1c_paused_until or not c1c_slots.acquire(blocking=False):
-        return None
+    # already running, rather than hold this thread waiting.
+    paused_for = c1c_paused_until - time.monotonic()
+    if paused_for > 0:
+        raise TryLater(math.ceil(paused_for))
+    if not c1c_slots.acquire(blocking=False):
+        raise TryLater(RETRY_WHEN_BUSY)
     try:
         photo = ask_c1c(sid)
     finally:
@@ -79,10 +98,11 @@ def get_photo(sid: str) -> tuple[bytes, str] | None:
 
 
 # Input: sid, a student's ID number.
-# Output: (photo bytes, C1C's content type), or None if C1C has no photo, fails,
-# or sends an empty photo or something that isn't an image (like an error page).
+# Output: (photo bytes, C1C's content type), or None if C1C has no photo, or
+# sends an empty photo or something that isn't an image (like an error page).
 # Description: Asks C1C once, and logs its status (or error) and how long it
-# took. Pauses C1C after an error or a status other than 200 or 404.
+# took. After an error or a status other than 200 or 404, pauses C1C and raises
+# TryLater.
 def ask_c1c(sid: str) -> tuple[bytes, str] | None:
     config = current_app.config
     started_at = time.perf_counter()
@@ -97,13 +117,14 @@ def ask_c1c(sid: str) -> tuple[bytes, str] | None:
         # Only the error's type (like ReadTimeout): its message has the URL, which has the SID.
         c1c_log.warning("c1c_photo error=%s ms=%.1f", type(error).__name__, elapsed_ms)
         pause_c1c()
-        return None
+        raise TryLater(PAUSE_AFTER_FAILURE)
     elapsed_ms = (time.perf_counter() - started_at) * 1000
     # 200 is a photo and 404 (we expect) a student without one; others need a look.
     level = logging.INFO if response.status_code in (200, 404) else logging.WARNING
     c1c_log.log(level, "c1c_photo status=%d ms=%.1f", response.status_code, elapsed_ms)
     if response.status_code not in (200, 404):
         pause_c1c()
+        raise TryLater(PAUSE_AFTER_FAILURE)
     if response.status_code != 200:
         return None
     if not response.content:

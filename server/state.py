@@ -1410,19 +1410,33 @@ def create_state_client(app: flask.Flask):
         return user.simple_json
 
     # Input: user_id, the student whose photo to show.
-    # Output: their Cal 1 Card photo, or 404 if there isn't one.
+    # Output: their Cal 1 Card photo; a redirect to the placeholder if they have
+    # none; or 503 with Retry-After if C1C couldn't say just now.
     # Description: A plain GET, not @api, so an <img> tag can load it. Staff
     # only, and only for people in this course. get_photo keeps photos in the
-    # server's cache; "private" keeps shared caches from storing them.
+    # server's cache; "private" keeps shared caches from storing them. An <img>
+    # can't see a response's status, only whether it got an image: "no photo"
+    # loads the placeholder, so StudentPhoto.tsx stops there, and "try later"
+    # fails to load, so it tries again.
     @bp.route("/api/students/<int:user_id>/photo")
     @login_required
     def student_photo(user_id: int):
         if not current_user.is_staff:
             abort(403)
         student = offering_member(id=user_id)
-        photo = c1c_service.get_photo(student.sid) if student is not None and student.sid else None
+        try:
+            photo = c1c_service.get_photo(student.sid) if student is not None and student.sid else None
+        except c1c_service.TryLater as later:
+            response = flask.Response("Photo not available yet; try again.", status=503, mimetype="text/plain")
+            response.headers["Retry-After"] = str(later.retry_after)
+            response.headers["Cache-Control"] = "no-store"
+            return response
         if photo is None:
-            abort(404)
+            # public/photo-placeholder.png. Kept for an hour: the student may get
+            # a photo, or an SID from a bCourses sync, later.
+            response = flask.redirect("/photo-placeholder.png", 303)
+            response.headers["Cache-Control"] = "private, max-age=3600"
+            return response
         image, content_type = photo
         response = flask.Response(image, mimetype=content_type)
         response.headers["Cache-Control"] = "private, max-age=604800"
