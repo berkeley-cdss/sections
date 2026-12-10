@@ -58,7 +58,7 @@ class CrossOriginTests(CourseTestCase):
                   headers={"Sec-Fetch-Site": "same-origin", "Origin": SAME_ORIGIN})
         self.assertEqual(Offering.query.filter_by(canvas_id=UNSET_UP).count(), 1)
         self.post(f"/offerings/{UNSET_UP}/remove", headers={"Origin": SAME_ORIGIN})
-        self.assertEqual(Offering.query.filter_by(canvas_id=UNSET_UP).count(), 0)
+        self.assertTrue(Offering.query.filter_by(canvas_id=UNSET_UP).one().hidden)
 
     def test_origin_matches_behind_cloud_run(self):
         # Cloud Run terminates TLS and says so in X-Forwarded-Proto, which ProxyFix trusts, so a

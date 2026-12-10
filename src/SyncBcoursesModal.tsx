@@ -154,7 +154,9 @@ export default function SyncBcoursesModal({ show, onClose }: Props) {
                 <p className="mt-3 mb-1">
                   {preview.no_email.length} students on the bCourses roster
                   won&rsquo;t be added because bCourses didn&rsquo;t share their
-                  email, which Sections needs for everyone.
+                  email, which Sections needs for everyone. This is usually because
+                  they haven&rsquo;t accepted their bCourses invitation yet; sync
+                  again once they have.
                 </p>
                 <EmailList
                   title={`Students without an email (${preview.no_email.length})`}

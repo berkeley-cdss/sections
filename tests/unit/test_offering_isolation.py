@@ -47,7 +47,10 @@ class OfferingIsolationTests(CourseTestCase):
         db.session.commit()
         self.sign_in(known)
         self.api("refresh_state")  # the app loads state (and the course config) first
-        self.assertTrue(self.api("leave_all_sections").get_json()["success"])
+        # Another offering's section can't be left through this one.
+        self.assertEqual(self.api("leave_section", target_section_id=str(self.data8_section_id)).status_code, 404)
+        # Leaving this offering's lab keeps the same person's lab in DATA 8.
+        self.assertTrue(self.api("leave_section", target_section_id=str(self.section_id)).get_json()["success"])
         db.session.remove()
         self.assertEqual([s.id for s in db.session.get(User, self.known_id).sections],
                          [self.data8_section_id])

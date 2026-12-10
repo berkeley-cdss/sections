@@ -81,9 +81,17 @@ class SessionCookieTests(unittest.TestCase):
                 app = Flask(__name__)
                 load_config(app)
                 self.assertIs(app.config["SESSION_COOKIE_HTTPONLY"], True)
+                self.assertEqual(app.config["SESSION_COOKIE_NAME"], "__Host-session")
                 self.assertEqual(app.config["SESSION_COOKIE_SAMESITE"], "Lax")
                 self.assertIs(app.config["SESSION_COOKIE_SECURE"], True)
                 # Flask-Login's remember cookie is HttpOnly by default
                 self.assertIs(app.config.get("REMEMBER_COOKIE_HTTPONLY", True), True)
                 self.assertEqual(app.config["REMEMBER_COOKIE_SAMESITE"], "Lax")
                 self.assertIs(app.config["REMEMBER_COOKIE_SECURE"], True)
+
+    def test_development_keeps_the_plain_session_cookie_name(self):
+        # Browsers refuse a __Host- cookie over http, which development uses.
+        with mock.patch.dict(os.environ, {**ENV, "FLASK_ENV": "development"}):
+            app = Flask(__name__)
+            load_config(app)
+        self.assertEqual(app.config["SESSION_COOKIE_NAME"], "session")

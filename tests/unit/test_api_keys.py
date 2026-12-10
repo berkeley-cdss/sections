@@ -1,8 +1,9 @@
 """Per-person API keys, scoped to the courses their owner is an admin in (#29)."""
 
 import time
+from unittest.mock import patch
 
-from server.api_keys import hash_key
+from server.api_keys import FailureLimiter, hash_key
 from server.models import ApiKey, User, db
 from tests.unit.support import CS61A, DATA8, CourseTestCase, canvas_course
 from tests.unit.test_dev_login import configured
@@ -156,6 +157,49 @@ class ApiKeyTests(CourseTestCase):
                              headers={"Authorization": f"Bearer {key}"},
                              environ_base={"REMOTE_ADDR": "10.0.0.2"})
         self.assertEqual(response.status_code, 200)
+
+    def test_the_limiter_forgets_clients_once_their_failures_expire(self):
+        now = [1000.0]
+        limiter = FailureLimiter(limit=2, window=60)
+        with patch("server.api_keys.time.monotonic", lambda: now[0]):
+            # Checking a client that never failed keeps nothing.
+            self.assertFalse(limiter.is_limited("1.2.3.4"))
+            self.assertEqual(limiter.failures, {})
+
+            limiter.record("5.6.7.8")
+            now[0] += 30
+            limiter.record("5.6.7.8")
+            self.assertTrue(limiter.is_limited("5.6.7.8"))
+            now[0] += 30
+            self.assertFalse(limiter.is_limited("5.6.7.8"))
+            now[0] += 30
+            # Once all its failures expire, so does the client, even if it's never checked again.
+            limiter.record("9.9.9.9")
+            self.assertEqual(set(limiter.failures), {"9.9.9.9"})
+
+    def test_the_limiter_keeps_only_what_it_needs(self):
+        now = [1000.0]
+        limiter = FailureLimiter(limit=3, window=60)
+        with patch("server.api_keys.time.monotonic", lambda: now[0]):
+            for client in ("a", "b", "a", "c"):
+                limiter.record(client)
+                now[0] += 10
+            # In order of latest failure, so the next to expire is first.
+            self.assertEqual(list(limiter.failures), ["b", "a", "c"])
+            for _ in range(5):
+                limiter.record("b")
+                now[0] += 1
+            # Only the latest three, but that's still enough to be limited.
+            self.assertEqual(len(limiter.failures["b"]), 3)
+            self.assertTrue(limiter.is_limited("b"))
+            self.assertFalse(limiter.is_limited("a"))
+            # "a" is forgotten exactly a window after its latest failure, by any check.
+            now[0] = 1020.0 + 60
+            self.assertFalse(limiter.is_limited("someone else"))
+            self.assertEqual(list(limiter.failures), ["c", "b"])
+        # With no failures allowed, no history would be kept to check against.
+        with self.assertRaises(ValueError):
+            FailureLimiter(limit=0, window=60)
 
     def fail_from(self, forwarded_for, times=10):
         for _ in range(times):

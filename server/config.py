@@ -27,7 +27,11 @@ def _database_config(is_dev: bool) -> dict:
     In order of precedence: Cloud SQL with IAM auth (CLOUD_SQL_INSTANCE, DB_USER,
     DB_NAME), then DATABASE_URL, then a local SQLite file in development.
     """
-    engine_options = {"pool_pre_ping": True}
+    # A hard cap on each gunicorn worker's connections, which docs/developers.md's
+    # "Production Scaling" budget counts on (SQLAlchemy's default allows 15): one
+    # per thread (Dockerfile). A request uses one at a time: schema_check's closes
+    # before the request's own session opens one. Replaced for SQLite below.
+    engine_options = {"pool_pre_ping": True, "pool_size": int(os.getenv("GUNICORN_THREADS") or 8), "max_overflow": 0}
     instance = os.getenv("CLOUD_SQL_INSTANCE")
     if instance:
         engine_options["creator"] = _cloud_sql_creator(instance, _require("DB_USER"), _require("DB_NAME"))
@@ -40,6 +44,9 @@ def _database_config(is_dev: bool) -> dict:
         url = "sqlite:///" + DEV_SQLITE_PATH
     else:
         raise RuntimeError("Set CLOUD_SQL_INSTANCE or DATABASE_URL outside development")
+    if url.startswith("sqlite"):
+        # SQLite picks its own pool, which may not take a size.
+        engine_options = {"pool_pre_ping": True}
     return dict(SQLALCHEMY_DATABASE_URI=url, SQLALCHEMY_ENGINE_OPTIONS=engine_options)
 
 
@@ -110,6 +117,9 @@ def load_config(app: flask.Flask):
         CACHE_TYPE="FileSystemCache", CACHE_THRESHOLD=5000,
         CACHE_DIR=".cache",
         PERMANENT_SESSION_LIFETIME=7200,
+        # The __Host- prefix makes browsers accept the cookie only from this site, over https, for
+        # every path (#107). Development runs over http, where browsers refuse such a cookie.
+        SESSION_COOKIE_NAME="session" if is_dev else "__Host-session",
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SECURE=not is_dev,
         SESSION_COOKIE_SAMESITE="Lax",

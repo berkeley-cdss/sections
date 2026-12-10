@@ -73,3 +73,43 @@ def test_ta_deletes_a_session_started_by_mistake(site, database):
     assert site.has_text("(not started)")
     assert sessions() == 0
     assert attendance_of(database) == []
+
+
+def missing_session_choices(site):
+    """The dates Add Missing Session lists, once its modal has faded in: until then
+    Selenium reads each item's text as ""."""
+    def shown():
+        texts = [i.text for i in site.driver.find_elements("css selector", ".modal .list-group-item")]
+        return texts if texts and all(texts) else None
+    return site.wait(shown)
+
+
+def test_add_missing_session_lists_only_this_terms_weeks(site):
+    # The course's term started on Wednesday 2023-08-23 and the lab meets on Mondays, so
+    # the list is the 20 Mondays from August 28, not every week since sections' 2021 base week.
+    site.visit(f"{OFFERING}/section/{LAB_ID}", TA)
+    site.click("Add Missing Session")
+    items = missing_session_choices(site)
+    assert len(items) == 20
+    assert items[0].startswith("Monday, August 28, 2023")
+
+
+def test_add_missing_session_dates_are_berkeleys_wherever_the_browser_is(site):
+    # The lab meets Mondays at 9am in Berkeley, which is 1am Tuesday in Tokyo.
+    site.driver.execute_cdp_cmd("Emulation.setTimezoneOverride", {"timezoneId": "Asia/Tokyo"})
+    try:
+        site.visit(f"{OFFERING}/section/{LAB_ID}", TA)
+        site.click("Add Missing Session")
+        assert missing_session_choices(site)[0].startswith("Monday, August 28, 2023")
+    finally:
+        site.driver.execute_cdp_cmd("Emulation.setTimezoneOverride", {"timezoneId": ""})
+
+
+def test_a_deleted_sections_page_says_so_and_links_home(site):
+    # e.g. a bookmark to a section that was deleted, or removed by Reset Sections
+    site.visit(f"{OFFERING}/section/999999", TA)
+    site.wait(lambda: site.has_text("Couldn't open section"))
+    assert site.has_text("Section #999999 doesn't exist in this course. It may have been deleted.")
+    site.click("Back to course home")
+    site.wait(lambda: site.driver.current_url.rstrip("/") == f"{site.base_url}{OFFERING}")
+    assert not site.has_text("Couldn't open section")

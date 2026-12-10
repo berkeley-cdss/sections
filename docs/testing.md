@@ -18,6 +18,17 @@ Tests build the app with the same `create_app` (`server/application.py`) that `s
 
 Put a test in the file for what it tests (`test_login.py`, `test_sheet_imports.py`, `test_section_settings.py`, ...), and add a file when nothing fits. Unit test files go in `tests/unit/` and are named `test_<subject>.py`, with test functions and methods named `test_<what it checks>`. Plain `pytest` only collects `tests/unit/` (`testpaths` in `pytest.ini`), and CI runs `tests/e2e/` and `tests/a11y/` by name, so a test file anywhere else, such as `server/`, never runs, locally or in CI.
 
+## Tests on Postgres
+
+A few tests need Postgres, as production uses, because SQLite can't show the problem they check: for example, `test_join_capacity_postgres.py` has two students join the last seat in a section at once, which SQLite never lets happen. They're skipped unless `TEST_POSTGRES_URL` names a database they may create and drop the app's tables in. CI starts one (`.github/workflows/test.yml`). Locally, for example:
+
+```
+createdb sections_test
+TEST_POSTGRES_URL=postgresql://localhost/sections_test pytest tests/unit/test_join_capacity_postgres.py
+```
+
+If connecting hangs and then fails with "Ticket expired" (an expired Kerberos ticket on your machine), add `?gssencmode=disable` to the URL.
+
 ## Coverage
 
 CI uploads coverage of `server/` to [Codecov](https://app.codecov.io/gh/berkeley-cdss/sections), whose `codecov/project` check fails a PR that lowers coverage below main's (`codecov.yml`). Its PR comment also says how much of the PR's changed lines are tested. Separately, the tests job fails if coverage drops below 74%, its level when that minimum was set.

@@ -12,6 +12,7 @@ from server.config import load_config
 from server.dev_login import mock_user_roster
 from server.models import CanvasToken, Offering, User, db
 from server.offering import load_offering
+from server.state import find_on_roster
 from tests.unit.support import AppTestCase, lab
 
 ENV = {"FLASK_ENV": "development", "SECRET_KEY": "test", "DATABASE_URL": "sqlite:///:memory:"}
@@ -93,10 +94,11 @@ class FakeCanvasTests(AppTestCase):
         db.session.commit()
         with self.app.test_request_context():
             load_offering(CS169A)
-            self.assertEqual(canvas_service.get_student_from_email("jx@berkeley.edu", "dev_access_token"),
-                             (JIMMY_XU, "Jimmy Xu", "3033033334"))
+            roster = canvas_service.get_roster("dev_access_token")
+            self.assertEqual(find_on_roster(roster, "JX@berkeley.edu"),
+                             {"canvas_id": JIMMY_XU, "email": "jx@berkeley.edu", "name": "Jimmy Xu", "sid": "3033033334"})
             # Staff aren't students.
-            self.assertIsNone(canvas_service.get_student_from_email("long_yu@berkeley.edu", "dev_access_token"))
+            self.assertIsNone(find_on_roster(roster, "long_yu@berkeley.edu"))
 
     def test_production_never_uses_the_fake_canvas(self):
         self.app.config["APP_ENV"] = "production"

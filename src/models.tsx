@@ -96,6 +96,8 @@ export type State = {
   config: CourseConfig;
   // Google account to share import spreadsheets with, if configured.
   serviceAccountEmail: string | null;
+  // When the course's term started, in Unix seconds, if known.
+  termStart: number | null;
 };
 
 export const TZ = "America/Los_Angeles";
@@ -127,20 +129,38 @@ export function getEnrollmentCount(section: Section): number {
   return section.enrollmentCount ?? section.students.length;
 }
 
-export function nextSessionStartTime(section: Pick<Section, "startTime">, dayOffset: number = 0) {
+// The longest a term runs, in weeks: a semester's 15 weeks of classes, plus
+// RRR and finals weeks, with room to spare.
+export const TERM_WEEKS = 20;
+
+// The section's first meeting at or after `after`. Sections are stored as
+// their meeting in one week of 2021, and each later meeting is a whole number
+// of weeks on, at the same time of day in Berkeley across daylight saving.
+function meetingOnOrAfter(section: Pick<Section, "startTime">, after: moment.Moment) {
   const time = moment.unix(section.startTime).tz(TZ);
-  while (time.isBefore(moment().add(dayOffset, "days"))) {
+  // Jump to about the right week, then step past any daylight saving hour.
+  time.add(Math.max(0, Math.floor(after.diff(time, "days") / 7)) * 7, "days");
+  while (time.isBefore(after)) {
     time.add(7, "days");
   }
-  return time.local();
+  return time;
 }
 
-export function sessionStartTimes(section: Section) {
-  let time = moment.unix(section.startTime).tz(TZ);
+export function nextSessionStartTime(section: Pick<Section, "startTime">, dayOffset: number = 0) {
+  return meetingOnOrAfter(section, moment().add(dayOffset, "days")).local();
+}
+
+// The section's meetings this term that are over (by a day and a half), for
+// adding a session that wasn't started. In Berkeley time, so each is labeled
+// with the day the section met there, not the day it was in the browser. A term runs from `termStart` for at
+// most TERM_WEEKS; without a term start, the last TERM_WEEKS.
+export function sessionStartTimes(section: Section, termStart: number | null) {
+  const over = moment().subtract(1.5, "days");
+  const from = termStart != null ? moment.unix(termStart) : over.clone().subtract(TERM_WEEKS, "weeks");
+  const until = moment.min(over, from.clone().add(TERM_WEEKS, "weeks"));
   const out = [];
-  while (time.isBefore(moment().subtract(1.5, "days"))) {
-    out.push(time.clone().local());
-    time = time.clone().add(7, "days");
+  for (const time = meetingOnOrAfter(section, from); time.isBefore(until); time.add(7, "days")) {
+    out.push(time.clone());
   }
   return out;
 }

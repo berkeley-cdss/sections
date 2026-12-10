@@ -122,7 +122,8 @@ class SyncBcoursesTests(CourseTestCase):
         body = self.sync([entry("2", None), entry("4", None, "No Email")])
         self.assertTrue(body["success"], body)
         self.assertEqual(body["data"]["custom"]["message"],
-                         "Added 0 students and removed 0. Didn't add 1 whose email bCourses didn't share: No Email.")
+                         "Added 0 students and removed 0. Didn't add 1 whose email bCourses didn't share, "
+                         "usually because they haven't accepted their bCourses invitation yet: No Email.")
         self.assertEqual(self.students(), {"known@test"})
 
     def test_matching_takes_a_few_queries_however_many_students(self):

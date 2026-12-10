@@ -26,6 +26,7 @@ export default React.createContext<
   },
   currentUser: null,
   serviceAccountEmail: null,
+  termStart: null,
   sections: [],
   taughtSections: [],
   enrolledSections: [],

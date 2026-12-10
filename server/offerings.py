@@ -2,7 +2,7 @@
 
 import click
 import flask
-from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from server.models import Offering, can_be_offering, db
@@ -13,7 +13,8 @@ def _categorized_offerings(user):
     enrolled in, like seating's offerings page."""
     # Skip too-big IDs saved at a sign-in before they were skipped there.
     canvas_ids = [int(i) for i in user.canvas_courses if can_be_offering(i)]
-    existing = Offering.query.filter(Offering.canvas_id.in_(canvas_ids)).all()
+    shown = Offering.query.filter_by(hidden=False)
+    existing = shown.filter(Offering.canvas_id.in_(canvas_ids)).all()
     staff, students, other = [], [], []
     for offering in existing:
         info = user.canvas_courses[str(offering.canvas_id)]
@@ -27,7 +28,7 @@ def _categorized_offerings(user):
         else:
             other.append(offering)
     if user.is_global_admin:
-        staff += Offering.query.filter(Offering.canvas_id.notin_(canvas_ids)).all()
+        staff += shown.filter(Offering.canvas_id.notin_(canvas_ids)).all()
     db.session.commit()
 
     def newest_first(offerings):
@@ -69,11 +70,11 @@ def create_offering_pages(app: flask.Flask):
     @app.route("/offerings/new", methods=["GET", "POST"])
     @login_required
     def add_offerings():
-        existing = {c.canvas_id for c in Offering.query.with_entities(Offering.canvas_id)}
+        shown = {c.canvas_id for c in Offering.query.filter_by(hidden=False).with_entities(Offering.canvas_id)}
         candidates = {
             int(canvas_id): info
             for canvas_id, info in current_user.canvas_courses.items()
-            if info["is_staff"] and can_be_offering(canvas_id) and int(canvas_id) not in existing
+            if info["is_staff"] and can_be_offering(canvas_id) and int(canvas_id) not in shown
         }
         if not candidates:
             flash("No more new courses to import.", "info")
@@ -83,11 +84,13 @@ def create_offering_pages(app: flask.Flask):
             if not chosen:
                 flash("No course offering imported.", "info")
                 return redirect(url_for("offerings"))
-            db.session.add_all(
-                Offering(canvas_id=i, key=str(i), name=candidates[i]["name"],
-                       code=candidates[i]["code"], start_at=candidates[i]["start_at"])
-                for i in chosen
-            )
+            # A hidden offering comes back under its old key, with its data.
+            hidden = {o.canvas_id: o for o in Offering.query.filter(Offering.canvas_id.in_(chosen))}
+            for i in chosen:
+                offering = hidden.get(i) or Offering(canvas_id=i, key=str(i))
+                offering.name, offering.code = candidates[i]["name"], candidates[i]["code"]
+                offering.start_at, offering.hidden = candidates[i]["start_at"], False
+                db.session.add(offering)
             db.session.commit()
             flash(f"Imported {len(chosen)} course offerings.", "success")
             return redirect(url_for("offerings"))
@@ -97,31 +100,19 @@ def create_offering_pages(app: flask.Flask):
     @app.route("/offerings/<int:canvas_id>/remove", methods=["POST"])
     @login_required
     def remove_offering(canvas_id):
-        """Take an offering off Sections, like seating's delete, but keep its
-        sections and attendance: they're stored under its key, not linked to the
-        Offering row, so importing the course again brings them back."""
+        """Take an offering off Sections, like seating's delete, but only hide
+        it: the row keeps the Canvas course's key, so importing the course again
+        brings back its sections and attendance, even for an offering linked
+        from the monorepo, whose key isn't its Canvas ID (#101)."""
         if not can_be_offering(canvas_id):
             abort(404)
-        offering = Offering.query.filter_by(canvas_id=canvas_id).first_or_404()
+        offering = Offering.query.filter_by(canvas_id=canvas_id, hidden=False).first_or_404()
         if not can_remove(current_user, canvas_id):
             abort(403, "Only course admins (instructors and Lead TAs) can remove an offering.")
-        # Read before the delete expires them.
-        key, name, display_name = offering.key, offering.name, offering.display_name
-        db.session.delete(offering)
+        offering.hidden = True
         db.session.commit()
-        if key == str(canvas_id):
-            flash(f"Hid {display_name}. Its sections and attendance are kept; "
-                  "import it again to restore them.", "success")
-        else:
-            # Linked from the monorepo: importing would start over under a new key, and
-            # linking it again is a command only a maintainer can run, so the
-            # command goes in the log for them.
-            flash(f"Hid {display_name}. Its sections and attendance are kept under "
-                  f"'{key}'. Ask a Sections maintainer to restore them.", "success")
-            current_app.logger.info(
-                "%s removed offering %s (key %s); to restore it, run from the repository root: "
-                "flask --app server.main link-offering %s %s \"%s\"",
-                current_user.email, canvas_id, key, canvas_id, key, name)
+        flash(f"Hid {offering.display_name}. Its sections and attendance are kept; "
+              "import it again to restore them.", "success")
         return redirect(url_for("offerings"))
 
     @app.cli.command("link-offering")
@@ -129,13 +120,20 @@ def create_offering_pages(app: flask.Flask):
     @click.argument("key")
     @click.argument("name")
     def link_offering(canvas_id, key, name):
-        """Set up CANVAS_ID using existing data stored under KEY (e.g. cs61a).
+        """Set up CANVAS_ID using existing data stored under KEY (e.g. cs61a),
+        or show it again if it was hidden under KEY.
 
         NAME is shown until a course member signs in, which fills in the
         course's Canvas name, code and start date.
         """
         if not can_be_offering(canvas_id):
             raise click.ClickException(f"Canvas course {canvas_id}'s ID is too big for Sections.")
+        hidden = Offering.query.filter_by(canvas_id=canvas_id, key=key, hidden=True).one_or_none()
+        if hidden:
+            hidden.hidden = False
+            db.session.commit()
+            click.echo(f"Showed hidden Canvas course {canvas_id} ('{key}') again.")
+            return
         if Offering.query.filter((Offering.canvas_id == canvas_id) | (Offering.key == key)).first():
             raise click.ClickException(f"Canvas course {canvas_id} or key '{key}' is already linked.")
         db.session.add(Offering(canvas_id=canvas_id, key=key, name=name))

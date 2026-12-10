@@ -6,8 +6,8 @@ from urllib.parse import quote
 from flask import g
 from flask_login import UserMixin, current_user
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import literal, types
-from sqlalchemy.orm import DeclarativeBase, joinedload
+from sqlalchemy import false, literal, types
+from sqlalchemy.orm import DeclarativeBase, joinedload, lazyload, selectinload
 
 
 class Base(DeclarativeBase):
@@ -35,6 +35,18 @@ def set_contains(column, item: str):
     """SQL condition: the StringSet ``column`` contains ``item``."""
     # autoescape: keys like "cs61a_tutoring" contain "_", a LIKE wildcard.
     return (literal(",") + db.func.coalesce(column, "") + literal(",")).contains(f",{item},", autoescape=True)
+
+
+def clean_tags(tags) -> List[str]:
+    """``tags`` without surrounding spaces, blanks or repeats, in order. Tags are
+    typed as "Regular, Scholars" (the Settings tab) or split from a sheet's
+    cell, and the course pages color a tag by its exact name."""
+    cleaned = []
+    for tag in tags:
+        tag = tag.strip()
+        if tag and tag not in cleaned:
+            cleaned.append(tag)
+    return cleaned
 
 
 def current_course_key():
@@ -77,12 +89,12 @@ class Section(db.Model):
     # sessions: List[Session] is a backref defined on Session
 
     @property
-    def tags(self):
-        return self.tag_string.split(",")
+    def tags(self) -> List[str]:
+        return clean_tags(self.tag_string.split(","))
 
     @tags.setter
     def tags(self, tags: List[str]):
-        self.tag_string = ",".join(tags)
+        self.tag_string = ",".join(clean_tags(tags))
 
     @property
     def needs_enrollment_code(self):
@@ -132,6 +144,21 @@ class Section(db.Model):
             "location": self.location,
             "callLink": self.call_link,
         }
+
+    @staticmethod
+    def with_attendance():
+        """Query options that load what full_json shows, in three queries
+        however many sessions there are: the roster, then the sessions, then
+        their attendances with each student. Students' own sections aren't
+        loaded, since staff see every student (User.json)."""
+        return (
+            joinedload(Section.students).lazyload(User.sections),
+            # Each session's section is the one being loaded, already at hand.
+            selectinload(Section.sessions).lazyload(Session.section),
+            selectinload(Section.sessions)
+            .selectinload(Session.attendances)
+            .options(joinedload(Attendance.student).lazyload(User.sections), lazyload(Attendance.session)),
+        )
 
     @property
     def full_json(self):
@@ -185,7 +212,10 @@ class Attendance(db.Model):
     session_id: int = db.Column(db.Integer, db.ForeignKey("session.id"), index=True)
     session: Session = db.relationship(
         lambda: Session,
-        backref=db.backref("attendances", lazy="joined"),
+        # Not joined: loading an attendance would then load every attendance in
+        # its session, each with its student and their sections. Load a
+        # session's attendances where needed (see Section.with_attendance).
+        backref=db.backref("attendances"),
         lazy="joined",
         innerjoin=True,
     )
@@ -400,11 +430,7 @@ class User(db.Model, UserMixin):
     def full_json(self):
         attendances = (
             Attendance.query.filter_by(student_id=self.id, course=current_course_key())
-            .options(
-                joinedload(Attendance.session, innerjoin=True)
-                .joinedload(Session.section)
-                .joinedload(Section.staff)
-            )
+            .options(*attendance_history_options())
             .all()
         )
         return {
@@ -422,11 +448,7 @@ class User(db.Model, UserMixin):
     def simple_json(self):
         attendances = (
             Attendance.query.filter_by(student_id=self.id, course=current_course_key())
-            .options(
-                joinedload(Attendance.session, innerjoin=True)
-                .joinedload(Session.section)
-                .joinedload(Section.staff)
-            )
+            .options(*attendance_history_options())
             .all()
         )
         return {
@@ -453,6 +475,18 @@ class User(db.Model, UserMixin):
                 )
             ],
         }
+
+
+def attendance_history_options():
+    """Query options for a person's attendance history: each attendance's
+    session and section, and the section's TA, but not the section's roster
+    or the student again (it's the person whose history this is)."""
+    section = joinedload(Attendance.session, innerjoin=True).joinedload(Session.section)
+    return (
+        section.lazyload(Section.students),
+        section.joinedload(Section.staff).lazyload(User.sections),
+        lazyload(Attendance.student),
+    )
 
 
 def with_email(email: str):
@@ -552,6 +586,9 @@ class Offering(db.Model):
     code: str = db.Column(db.String(255), nullable=True)
     # ISO 8601 start of the course's term, as in seating.
     start_at: str = db.Column(db.String(255), nullable=True)
+    # Taken off Sections by a course admin. The row stays so the Canvas course
+    # keeps its key: importing it again un-hides it, with its data (#101).
+    hidden: bool = db.Column(db.Boolean, nullable=False, default=False, server_default=false())
 
     @property
     def display_name(self) -> str:

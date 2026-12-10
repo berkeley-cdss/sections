@@ -5,6 +5,9 @@ that uses a missing column (#7).
 The usual cause is a PR preview whose PR adds a migration: previews share the
 staging database and never run migrations (see the Dockerfile), so the
 migration only reaches that database once the PR is merged and staging deploys.
+
+The check runs before anything else in the request queries the database,
+including the /offerings/<id>/ blueprint's offering lookup (#102).
 """
 
 import os
@@ -20,12 +23,16 @@ from server.models import db
 
 # How long to trust a result, so most requests don't query the database for it.
 CACHE_SECONDS = 60
+# How long to wait before trying again when the check itself fails (say the
+# database is unreachable), so an outage doesn't repeat it on every request.
+FAILURE_SECONDS = 10
 # Requests for the error page's own stylesheets and scripts.
 ASSET_ENDPOINTS = ("pages.static", "static")
 
 
 def schema_problem(migrations_dir: str) -> str | None:
-    """Why the database doesn't match the code's migrations, or None if it does."""
+    """Why requests should be refused because the database doesn't match the
+    code's migrations, or None if they can be served."""
     script = ScriptDirectory(migrations_dir)
     code_heads = set(script.get_heads())
     with db.engine.connect() as connection:
@@ -42,8 +49,14 @@ def schema_problem(migrations_dir: str) -> str | None:
         if pr:
             return (f"This is a preview of PR #{pr}, whose branch is older than the staging database "
                     f"(at migration {db_names}). Merge main into the PR's branch to update the preview.")
-        return (f"The database is at migration {db_names}, which this version of Sections doesn't have. "
-                f"Deploy a newer version, or point it at a matching database.")
+        # Outside previews this is the old version still serving while a deploy's
+        # new version migrates (RUN_MIGRATIONS), or after a new version failed to
+        # start. Migrations should leave the old code working (docs/migrations.md),
+        # so keep serving rather than take the site down.
+        current_app.logger.warning(
+            "The database is at migration %s, which this version doesn't have; serving anyway", db_names
+        )
+        return None
     if pr:
         return (f"This is a preview of PR #{pr}, which adds a database migration ({code_names}). "
                 f"PR previews share the staging database and never run migrations, so this preview "
@@ -53,30 +66,38 @@ def schema_problem(migrations_dir: str) -> str | None:
 
 
 def check_schema_before_requests(app: flask.Flask, migrations_dir: str):
-    cached = {"checked_at": None, "problem": None}
+    cached = {"expires_at": None, "problem": None}
 
     def current_problem():
         now = time.monotonic()
-        if cached["checked_at"] is None or now - cached["checked_at"] > CACHE_SECONDS:
+        if cached["expires_at"] is None or now >= cached["expires_at"]:
             try:
                 cached["problem"] = schema_problem(migrations_dir)
+                cached["expires_at"] = now + CACHE_SECONDS
             except Exception:
-                # Can't tell (say the database is unreachable): let the request
-                # run and report its own error, and check again next time.
+                # Can't tell: let requests run and report their own errors, and
+                # try again shortly rather than on every request.
                 current_app.logger.exception("Couldn't compare the database schema with the migrations")
-                return None
-            cached["checked_at"] = now
+                cached["problem"] = None
+                cached["expires_at"] = now + FAILURE_SECONDS
         return cached["problem"]
 
-    @app.before_request
-    def refuse_mismatched_schema():
-        if request.endpoint in ASSET_ENDPOINTS:
-            return None
+    # A URL value preprocessor on the app, not a before_request hook: Flask runs
+    # the app's preprocessors first, then the blueprints' (such as the offering
+    # pages' pull_course, which loads the offering from the database), then
+    # before_request hooks. Raising a response here stops the request before any
+    # of the others.
+    @app.url_value_preprocessor
+    def refuse_mismatched_schema(endpoint, values):
+        if endpoint in ASSET_ENDPOINTS:
+            return
         problem = current_problem()
         if problem is None:
-            return None
+            return
         if request.path == "/health":
-            return problem, 503
-        if is_api_request():
-            return jsonify({"success": False, "message": problem}), 503
-        return error_page("Database migration needed", problem, 503)
+            response = flask.make_response(problem, 503)
+        elif is_api_request():
+            response = flask.make_response(jsonify({"success": False, "message": problem}), 503)
+        else:
+            response = flask.make_response(error_page("Database migration needed", problem, 503))
+        flask.abort(response)

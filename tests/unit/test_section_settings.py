@@ -127,6 +127,28 @@ class SectionSettingsTests(CourseTestCase):
         self.assertEqual((response["data"]["startTime"], response["data"]["endTime"]),
                          (parse_time_string("Th", "11:30a"), parse_time_string("Th", "11:30a") + 3600))
 
+    def test_tags_are_trimmed_without_blanks_or_repeats(self):
+        # As the Settings tab suggests typing them; the course pages color tags by exact name.
+        self.make_staff_admin()
+        body = self.api("update_section_tags", section_id=str(self.section_id),
+                        tags=" Regular, Scholars,, Regular ,").get_json()
+        self.assertTrue(body["success"], body)
+        self.assertEqual(body["data"]["tags"], ["Regular", "Scholars"])
+        db.session.remove()
+        self.assertEqual(db.session.get(Section, self.section_id).tag_string, "Regular,Scholars")
+
+    def test_no_tags_is_an_empty_list(self):
+        # Not [""], from splitting an empty string.
+        state = self.api("refresh_state").get_json()["data"]
+        self.assertEqual(state["sections"][0]["tags"], [])
+        self.assertEqual(self.api("fetch_section", section_id=str(self.section_id)).get_json()["data"]["tags"], [])
+
+    def test_tags_saved_before_are_read_cleanly(self):
+        section = db.session.get(Section, self.section_id)
+        section.tag_string = "Regular, Scholars,,"  # as saved before tags were cleaned
+        db.session.commit()
+        self.assertEqual(section.tags, ["Regular", "Scholars"])
+
     def test_staff_who_are_not_admins_cannot_edit_staff_or_capacity(self):
         self.assertFalse(self.api("list_staff").get_json()["success"])
         for method, args in (("update_section_staff", {"staff_id": ""}),

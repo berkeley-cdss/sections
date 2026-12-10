@@ -182,3 +182,12 @@ def test_admin_finds_a_students_sections(site):
     field.send_keys("nobody")
     site.click("Search", field.find_element(By.XPATH, ".."))
     site.wait(lambda: site.has_text("No students match “nobody”."))
+
+
+def test_copying_students_to_drop_says_when_there_are_none(site):
+    # The seeded student has no tutoring absences. Before, this copied "" and said "Copied" in red.
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    site.click("Roster Management", site.find('//*[@role="tablist"]'))
+    site.click("Copy Students To Drop (Tutoring)")
+    alert = site.find('//*[contains(@class, "alert")][contains(., "No students need to be dropped")]')
+    assert "alert-info" in alert.get_attribute("class")

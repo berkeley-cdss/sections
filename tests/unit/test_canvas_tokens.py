@@ -17,7 +17,8 @@ STAFF_COURSES = {str(CS61A): canvas_course("CS 61A", staff=True)}
 
 class CanvasTokenTests(CourseTestCase):
     def lookup_new_student(self):
-        with patch("server.state.canvas_service.get_student_from_email", return_value=("555", "New")) as lookup:
+        with patch("server.state.canvas_service.get_roster",
+                   return_value=[{"canvas_id": "555", "email": "new@test", "name": "New"}]) as lookup:
             result = self.add_students("new@test")
         return result, lookup
 

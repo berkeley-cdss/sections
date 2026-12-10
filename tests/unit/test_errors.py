@@ -104,7 +104,7 @@ class ErrorTests(AppTestCase):
             ("update_section_enrollment_code", {"enrollment_code": "x" * 256},
              "The enrollment code must be at most 255"),
             ("update_section_location", {"new_location": "x" * 256}, "Location must be at most 255"),
-            ("update_section_tags", {"tags": "a," * 128}, "Tags must be at most 255 characters, but it's 256."),
+            ("update_section_tags", {"tags": "x" * 256}, "Tags must be at most 255 characters, but it's 256."),
         ]
         for method, args, message in cases:
             with self.subTest(method=method):

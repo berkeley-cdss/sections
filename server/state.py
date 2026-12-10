@@ -1,4 +1,7 @@
 import csv
+import hmac
+import inspect
+import math
 import re
 import time
 from canvasapi.exceptions import Forbidden, InvalidAccessToken, Unauthorized
@@ -16,15 +19,17 @@ import flask
 from flask import Blueprint, abort, g, jsonify, render_template, request, current_app
 from flask_login import current_user, login_required
 from sqlalchemy import func
-from sqlalchemy.orm import joinedload, noload
+from sqlalchemy.orm import joinedload, lazyload, noload
 
 from server import c1c_service, canvas_service
 from server.canvas_tokens import current_token
-from server.api_keys import audit_log, authenticate, create_key, init_api_keys, record_use, using_api_key
+from server.api_keys import (
+    FailureLimiter, audit_log, authenticate, create_key, init_api_keys, record_use, using_api_key,
+)
 from server.login import sync_offering_role
 from server.course_staff import StaffCheck, can_teach_here
 from server.offering import OFFERING_URL_PREFIX, get_canvas_course_id, get_course, get_course_name, load_offering
-from server.import_sheet import check_capacity, import_sections_from_url, import_enrollment_from_url, parse_capacity
+from server.import_sheet import check_capacity, enrolled_count, import_sections_from_url, import_enrollment_from_url, parse_capacity
 
 from server.models import (
     ApiKey,
@@ -43,12 +48,6 @@ from server.models import (
     user_section,
     with_email,
 )
-
-FIRST_WEEK_START = datetime(year=2022, month=6, day=27).timestamp()
-ONE_WEEK = 60 * 60 * 24 * 7  # number of seconds in a week
-IS_SUMMER = True
-MAX_ABSENCES = 2
-UNASSIGNED = "UNASSIGNED"
 
 
 def staff_required(func):
@@ -145,6 +144,76 @@ def clean_url(label: str, value, column) -> str | None:
     return value
 
 
+# Wrong enrollment codes one student may try in a course before join_section
+# refuses their codes for a while, so codes can't be guessed. Kept per server
+# instance, like API key failures; overridable with the config values
+# ENROLLMENT_CODE_FAILURE_LIMIT and ENROLLMENT_CODE_FAILURE_WINDOW (seconds).
+ENROLLMENT_CODE_FAILURE_LIMIT = 5
+ENROLLMENT_CODE_FAILURE_WINDOW = 15 * 60
+
+
+def check_enrollment_code(section: Section, code) -> None:
+    """Fail unless ``code`` is ``section``'s enrollment code and the current
+    user hasn't tried too many wrong ones in its course lately. A blank code
+    isn't counted against them: it's a student who didn't type one, not a guess.
+    The right code clears their earlier wrong ones."""
+    limiter = current_app.extensions["enrollment_code_failures"]
+    student = f"{section.course}:{current_user.id}"
+    if limiter.is_limited(student):
+        minutes = max(1, math.ceil(limiter.seconds_left(student) / 60))
+        raise Failure(f"Too many wrong enrollment codes. Wait {minutes} minute{'' if minutes == 1 else 's'} "
+                      "and try again, or ask your TA for the code.")
+    # Spaces around a code are ignored, since they're easy to paste by mistake.
+    # Compared in constant time, so response times don't hint at a code's characters.
+    if isinstance(code, str) and hmac.compare_digest(code.strip().encode(),
+                                                     section.enrollment_code.strip().encode()):
+        # Earlier mistypes shouldn't count against their next code in this course.
+        limiter.reset(student)
+        return
+    if isinstance(code, str) and code.strip():
+        limiter.record(student)
+        if limiter.is_limited(student):
+            current_app.logger.warning("%s reached the limit of wrong enrollment codes in %s (section %s)",
+                                       current_user.email, section.course, section.id)
+    raise Failure("Invalid enrollment code; cannot join section.")
+
+
+def find_on_roster(roster: list[dict], email: str) -> dict | None:
+    """The student on a bCourses ``roster`` (canvas_service.get_roster) whose
+    email is ``email``, ignoring case, or None if there's none.
+
+    Fails rather than guess if several students there have that email, and
+    if bCourses didn't share some students' emails, since then not finding it
+    doesn't mean they aren't there."""
+    wanted = email.strip().lower()
+    matches = [entry for entry in roster if wanted and (entry["email"] or "").strip().lower() == wanted]
+    if len(matches) > 1:
+        raise Failure(f"{len(matches)} students in this course on bCourses have the email {email}, so "
+                      "Sections can't tell which one to add. Contact the Sections maintainers.")
+    if matches:
+        return matches[0]
+    hidden = [entry["name"] for entry in roster if not (entry["email"] or "").strip()]
+    if not hidden:
+        return None
+    # bCourses hides the email of students who haven't accepted their
+    # invitation, and of every student from some roles.
+    shown = ", ".join(hidden[:NAMES_SHOWN]) + (f" and {len(hidden) - NAMES_SHOWN} more"
+                                               if len(hidden) > NAMES_SHOWN else "")
+    if len(hidden) == len(roster):
+        raise Failure(f"bCourses doesn't show your account any of this course's students' emails, so Sections "
+                      f"can't look up {email} there. If they haven't accepted their bCourses invitation yet, ask "
+                      "them to accept it, then add them again. Otherwise your bCourses role may not see "
+                      "students' emails, so ask someone whose role does to add them.")
+    who = "1 student who hasn't" if len(hidden) == 1 else f"{len(hidden)} students who haven't"
+    raise Failure(f"No student on bCourses shows the email {email}, but bCourses doesn't show the email of "
+                  f"{who} accepted their bCourses invitation yet ({shown}). If {email} is one of them, ask "
+                  "them to accept it, then add them again.")
+
+
+# How many students without an email find_on_roster names.
+NAMES_SHOWN = 10
+
+
 def add_student_helper(student: User, target_section: Section):
     # Only the target's offering matters; the person may be in other offerings too.
     sections = student.sections_in(target_section.course)
@@ -166,6 +235,11 @@ SECTION_TYPE_ORDER = {"Lab": 0, "Discussion": 1, "Tutoring": 2}
 FLOATING_TYPES = {"Lab", "Discussion"}
 FLOATING = "Floating"
 STUDENT_SEARCH_LIMIT = 25
+# fetch_to_drop lists students with this many unexcused absences, or this many
+# excused ones, added up across the tutoring sections they're in for the course.
+# The Admin page describes the same rule.
+TUTORING_ABSENCES_TO_DROP = 1
+TUTORING_EXCUSED_TO_DROP = 3
 
 
 def section_day_and_start(section: Section) -> tuple[str, str]:
@@ -208,6 +282,22 @@ def term_slug(start_at: str | None) -> str:
     return season + match.group(2)
 
 
+def term_start(start_at: str | None) -> int | None:
+    """The offering's ``start_at`` (ISO 8601, from Canvas) in Unix seconds, or
+    None if it's unknown, e.g. for an offering linked from the monorepo that
+    no member has opened the offerings page for since. A date or time without
+    a timezone is Berkeley's, not the server's (UTC in the container)."""
+    try:
+        start = datetime.fromisoformat(start_at) if start_at else None
+    except ValueError:
+        return None
+    if start is None:
+        return None
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=ZoneInfo("America/Los_Angeles"))
+    return int(start.timestamp())
+
+
 def export_file_name(name: str) -> str:
     """e.g. "cs61a-fa26-rosters.csv" for CS 61A in Fall 2026: the course code,
     lowercased with anything but letters and digits dropped, then the term, so
@@ -226,6 +316,10 @@ def create_state_client(app: flask.Flask):
     # Every offering page and API lives under /offerings/<canvas course id>/.
     bp = Blueprint("offering", __name__, url_prefix=OFFERING_URL_PREFIX)
     init_api_keys(app)
+    app.extensions["enrollment_code_failures"] = FailureLimiter(
+        app.config.get("ENROLLMENT_CODE_FAILURE_LIMIT", ENROLLMENT_CODE_FAILURE_LIMIT),
+        app.config.get("ENROLLMENT_CODE_FAILURE_WINDOW", ENROLLMENT_CODE_FAILURE_WINDOW),
+    )
 
     @bp.url_value_preprocessor
     def pull_course(endpoint, values):
@@ -236,11 +330,35 @@ def create_state_client(app: flask.Flask):
         if "offering" in g:
             values.setdefault("canvas_course_id", g.offering.canvas_id)
 
+    def check_args(handler, args) -> None:
+        """Abort with a 400 saying what's wrong unless ``args`` are
+        ``handler``'s keyword arguments."""
+        try:
+            # Follows the decorators (functools.wraps) to the function's own parameters.
+            inspect.signature(handler).bind(**args)
+        except TypeError as error:
+            abort(400, f"Wrong arguments for {handler.__name__}: {error}.")
+
+    def call_checked(handler, args: dict):
+        """``handler(**args)``, but with a 400 for wrong arguments. They're
+        checked only once its sign-in and staff checks have passed (the
+        decorators pass any arguments through), so a caller who may not use it
+        hears that rather than what its parameters are."""
+        try:
+            return handler(**args)
+        except TypeError:
+            # Wrong arguments fail before the function's body runs; a TypeError
+            # from right arguments is a bug, and stays a server error.
+            check_args(handler, args)
+            raise
+
     def api(handler):
         def wrapped():
+            args = request.get_json(silent=True)
+            if not isinstance(args, dict):
+                abort(400, f"Send {handler.__name__}'s arguments as a JSON object.")
             try:
-                #return jsonify({"success": True, "data": handler(**request.json)})
-                result = handler(**request.json)
+                result = call_checked(handler, args)
                 if isinstance(result, Failure):
                     return jsonify({"success": False, "message": str(result)})
                 return jsonify({"success": True, "data": result})
@@ -259,6 +377,9 @@ def create_state_client(app: flask.Flask):
             email, args = data.get("email"), data.get("args", {})
             if not isinstance(args, dict) or not (email is None or isinstance(email, str)):
                 abort(400, '"args" must be an object, and "email" the email of a course member.')
+            # The key's owner is an admin, so they may see what the arguments
+            # should be; check before syncing their role or recording the use.
+            check_args(handler, args)
 
             # The key's owner is an admin here (authenticate checked), so they
             # can act as anyone in this course, and no one outside it.
@@ -315,6 +436,7 @@ def create_state_client(app: flask.Flask):
             "sections": [],
             "currentUser": None,
             "course": get_course_name(),
+            "termStart": term_start(g.offering.start_at),
             # Signed out, only what the sign-in page shows.
             "config": {"message": config.message if config else ""},
             "serviceAccountEmail": None,
@@ -403,74 +525,73 @@ def create_state_client(app: flask.Flask):
         Backend API functions calling fetch_section should be
         called using the useSectionAPI hook in frontend.
         """
-        section_id = int(section_id)
-        section = Section.query.filter_by(id=section_id, course=get_course()).first()
-        if not section:
-            return {
-                "id": section_id,
-                "staff": None,
-                "students": [],
-                "enrollmentCount": 0,
-                "description": "",
-                "capacity": -1,
-                "canSelfEnroll": False,
-                "needsEnrollmentCode": False,
-                "tags": "",
-                "enrollmentCode": None,
-
-                "name": "",
-                "startTime": -1,
-                "endTime": -1,
-                "location": "",
-                "callLink": ""
-            }
+        # Any ID that isn't a section of this offering, e.g. one since deleted
+        # or reset, or a mistyped section page URL. Postgres refuses to compare
+        # the 32-bit id column with a bigger number, so those aren't queried.
+        # Only whole numbers count: int() would turn 12.9 into 12 and true into 1.
+        if isinstance(section_id, int) and not isinstance(section_id, bool):
+            number = section_id
+        elif isinstance(section_id, str) and re.fullmatch(r"[0-9]+", section_id):
+            number = int(section_id)
+        else:
+            number = None
+        section = Section.query.filter_by(id=number, course=get_course()) \
+            .options(*Section.with_attendance()).one_or_none() \
+            if number is not None and 0 < number <= 2**31 - 1 else None
+        if section is None:
+            raise Failure(f"Section #{section_id} doesn't exist in this course. It may have been deleted.")
         return section.full_json
 
     @api
     @login_required
     def join_section(target_section_id: str, enrollment_code: str = ""):
         target_section_id = int(target_section_id)
-        # check if they can be added to the new section
+        # Joining a section they're already in (a stale page, a retry) changes
+        # nothing. Checked before the lock below, so it isn't held meanwhile.
+        if db.session.query(user_section).join(Section, Section.id == user_section.c.section_id).filter(
+            user_section.c.user_id == current_user.id,
+            Section.id == target_section_id,
+            Section.course == get_course(),
+        ).first():
+            return refresh_state()
+
+        # Locks the section's row until the commit below, so students joining it
+        # at the same moment take turns, and each counts the others who got in
+        # first: otherwise two could both see the last seat free.
         target_section: Section = Section.query.filter_by(
             id=target_section_id, course=get_course()
-        ).one()
+        ).with_for_update(of=Section).populate_existing().one()
+        # populate_existing: if the section was already loaded, its capacity is
+        # re-read as of the lock, e.g. after an admin lowered it meanwhile.
 
-        # TODO: Really shouldn't be hard coded, but has to be with the code right now
         config = get_config()
-        if target_section.name == "Discussion" and not config.can_students_join_disc:
-            if any(current_user.sections_in(get_course())):
-                raise Failure("Students cannot change their enrolled discussion!")
-            else:
-                raise Failure("Students cannot add themselves themselves to discussions!")
-        if target_section.name == "Lab" and not config.can_students_join_lab:
-            if any(current_user.sections_in(get_course())):
-                raise Failure("Students cannot change their enrolled lab!")
-            else:
-                raise Failure("Students cannot add themselves themselves to labs!")
-        if target_section.name == "Tutoring" and not config.can_students_join_tutoring:
-            if any(current_user.sections_in(get_course())):
-                raise Failure("Students cannot change their enrolled tutorial!")
-            else:
-                raise Failure("Students cannot add themselves themselves to tutorials!")
+        # Each type's settings, and what to call one and several of its sections.
+        rules = {
+            "Lab": (config.can_students_join_lab, config.can_students_change_lab, "lab", "labs"),
+            "Discussion": (config.can_students_join_disc, config.can_students_change_disc,
+                           "discussion", "discussions"),
+            "Tutoring": (config.can_students_join_tutoring, config.can_students_change_tutoring,
+                         "tutoring section", "tutoring sections"),
+        }
+        can_join, can_change, one, several = rules.get(target_section.name, (True, True, "section", "sections"))
+        # Whether they'd be leaving a section of the same type for this one.
+        changing = any(section.name == target_section.name for section in current_user.sections_in(get_course()))
+        if changing and not (can_join and can_change):
+            raise Failure(f"Students can't change their enrolled {one}.")
+        if not can_join:
+            raise Failure(f"Students can't add themselves to {several}.")
 
-        # If student is already enrolled in a section of the same type/name (Lab/Disc/etc)
-        if any(map(lambda section: section.name == target_section.name, current_user.sections_in(get_course()))):
-            if target_section.name == "Discussion" and not config.can_students_change_disc:
-                raise Failure("Students cannot change their enrolled discussion!")
-            if target_section.name == "Lab" and not config.can_students_change_lab:
-                raise Failure("Students cannot change their enrolled lab!")
-            if target_section.name == "Tutoring" and not config.can_students_change_tutoring:
-                raise Failure("Students cannot change their enrolled tutorials!")
-
-        if target_section.capacity <= len(target_section.students):
-            raise Failure("Target tutorial section is already full.")
-        if (
-            target_section.needs_enrollment_code
-            and enrollment_code != target_section.enrollment_code
-        ):
-            raise Failure("Invalid enrollment code; cannot join section.")
+        # Counted after the lock is held, not from target_section.students, which
+        # the query above read before it waited for the lock.
+        enrolled = enrolled_count(target_section.id)
+        if target_section.capacity <= enrolled:
+            raise Failure(f"This {one} is already full.")
+        # Checked before the code, so the reply doesn't reveal whether a code
+        # for a section they can't join is right.
         if not target_section.can_self_enroll:
             raise Failure("Cannot self-join this section.")
+        if target_section.needs_enrollment_code:
+            check_enrollment_code(target_section, enrollment_code)
         # remove them from *all* old_sections for now
 
         add_student_helper(current_user, target_section)
@@ -485,7 +606,7 @@ def create_state_client(app: flask.Flask):
 
         target_section: Section = Section.query.filter_by(
             id=target_section_id, course=get_course()
-        ).one()
+        ).with_for_update(of=Section).one()
 
         # TODO: Really shouldn't be hard coded, but has to be with the code right now
         config = get_config()
@@ -500,24 +621,6 @@ def create_state_client(app: flask.Flask):
             current_user.sections.remove(target_section)
         except:
             raise Failure("Removing student from section failed")
-        db.session.commit()
-        return refresh_state()
-
-    @api
-    @login_required
-    def leave_all_sections():
-        config = get_config()
-        can_change = {
-            "Lab": config.can_students_change_lab,
-            "Discussion": config.can_students_change_disc,
-            "Tutoring": config.can_students_change_tutoring,
-        }
-        course_sections = current_user.sections_in(get_course())
-        if not all(can_change.get(s.name, True) for s in course_sections):
-            raise Failure("Students cannot remove themselves from sections!")
-
-        current_user.sections = [s for s in current_user.sections if s not in course_sections]
-
         db.session.commit()
         return refresh_state()
 
@@ -701,15 +804,22 @@ def create_state_client(app: flask.Flask):
     @staff_required
     def set_attendance(session_id: str, students: str, status: Optional[str]):
         session_id = int(session_id)
-        session = Session.query.filter_by(id=session_id, course=get_course()).one()
+        # Only the section's TA is needed here, not its roster.
+        session = Session.query.filter_by(id=session_id, course=get_course()) \
+            .options(joinedload(Session.section).lazyload(Section.students)).one()
         check_can_edit(session.section)
-        status = AttendanceStatus[status]
+        # None clears the students' attendance in the session.
+        if status is not None:
+            try:
+                status = AttendanceStatus[status]
+            except (KeyError, TypeError):
+                raise Failure("Attendance status must be present, excused or absent.")
         for email in parse_emails(students):
             student = offering_member(email=email)
             if student is None:
                 raise Failure(f"Student {email} is not enrolled")
             Attendance.query.filter_by(session_id=session_id, student=student).delete()
-            if student is not None and status is not None:
+            if status is not None:
                 db.session.add(
                     Attendance(
                         status=status,
@@ -742,6 +852,11 @@ def create_state_client(app: flask.Flask):
         unknown = set(kwargs) - CONFIG_SETTINGS
         if unknown:
             raise Failure(f"Unknown setting: {', '.join(sorted(unknown))}")
+        for key, value in kwargs.items():
+            if key.startswith("can_") and not isinstance(value, bool):
+                raise Failure(f"The setting {key} must be true or false.")
+        if "message" in kwargs and not isinstance(kwargs["message"], str):
+            raise Failure("The welcome message must be text.")
         check_fits("The welcome message", kwargs.get("message"), CourseConfig.message)
         if "staff_url" in kwargs:
             kwargs["staff_url"] = clean_url("The staff page URL", kwargs["staff_url"], CourseConfig.staff_url)
@@ -759,6 +874,8 @@ def create_state_client(app: flask.Flask):
             raise Failure("That student is not enrolled in this course")
         section = Section.query.filter_by(id=section_id, course=get_course()).one()
         check_can_edit(section)
+        if section not in student.sections:
+            raise Failure(f"{student.email} isn't in this section.")
         student.sections.remove(section)
         db.session.commit()
         return fetch_section(section_id=section_id)
@@ -787,10 +904,10 @@ def create_state_client(app: flask.Flask):
         db.session.commit()
         return refresh_state()
 
-    def bcourses_roster() -> list[dict]:
+    def bcourses_roster(doing: str = "sync students") -> list[dict]:
         """The course's students on bCourses (canvas_service.get_roster), or a
-        Failure saying why they can't be read."""
-        sign_in_again = Failure("Syncing with bCourses needs a recent Canvas sign-in in this browser. "
+        Failure saying why they can't be read in order to do ``doing``."""
+        sign_in_again = Failure(f"To {doing}, Sections needs a recent Canvas sign-in in this browser. "
                                 "Log out and sign in with Canvas again, then retry.")
         access_token = current_token(current_user)
         if access_token is None:
@@ -803,14 +920,15 @@ def create_state_client(app: flask.Flask):
             # Canvas says why: "Insufficient scopes on access token" (the developer
             # key) or "user not authorized to perform that action" (their role).
             current_app.logger.warning("Canvas refused the course's students: %s", e)
-            raise Failure("Your bCourses account can't see this course's students, so Sections can't sync them.")
+            raise Failure(f"Your bCourses account can't see this course's students, so Sections can't {doing}.")
         except Exception:
             current_app.logger.exception("Couldn't get the course's students from Canvas")
-            raise Failure("Sections couldn't reach bCourses to sync students. Try again in a few minutes.")
+            raise Failure(f"Sections couldn't reach bCourses to {doing}. Try again in a few minutes.")
         if not roster:
             # More likely a problem in bCourses than a course with no students;
             # syncing would remove everyone.
-            raise Failure("bCourses listed no students in this course, so nothing was changed.")
+            raise Failure(f"bCourses listed no students in this course, so Sections can't {doing}. "
+                          "Nothing was changed.")
         return roster
 
     def sync_bcourses_changes():
@@ -968,8 +1086,8 @@ def create_state_client(app: flask.Flask):
             message += (f" Didn't add {len(skipped)} whose email belongs to a different bCourses account "
                         "in Sections: " + ", ".join(skipped) + ".")
         if no_email:
-            message += (f" Didn't add {len(no_email)} whose email bCourses didn't share: "
-                        + ", ".join(no_email) + ".")
+            message += (f" Didn't add {len(no_email)} whose email bCourses didn't share, usually because "
+                        "they haven't accepted their bCourses invitation yet: " + ", ".join(no_email) + ".")
         return {**refresh_state(), "custom": {"message": message}}
 
     @api
@@ -1010,43 +1128,66 @@ def create_state_client(app: flask.Flask):
                     else f". {source_email} still has records outside this course, so it's kept.")
         return {**refresh_state(), "custom": {"message": message}}
 
+    def staff_role(person: User) -> str:
+        """Why ``person``, who is staff here (User.is_staff), isn't a student."""
+        if get_course() in person.staff_offerings:
+            return "is on staff in this course"
+        return "is a Sections admin, with staff access to every course"
+
+    def take_bcourses_email(person: User, email: str):
+        """Give ``person`` (found by bCourses account) their email on bCourses,
+        which differs from the one Sections has, as a sync would. Fails if
+        that email is someone else's that matters here; if it's someone's in
+        another course only, their email updates when they next sign in."""
+        owner = with_email(email)
+        if owner is None:
+            current_app.logger.info("Add Students in %s updated %s to %s", get_course(), person.email, email)
+            person.email = email
+        elif owner.canvas_id is not None:
+            raise Failure(f"bCourses has {email} as the email of {person.email} in Sections, but in Sections "
+                          f"{email} belongs to a different bCourses account, so Sections can't tell who to add. "
+                          "Contact the Sections maintainers.")
+        elif has_course_records(owner, get_course()):
+            raise Failure(f"bCourses has {email} as the email of {person.email} in Sections, but {email} also "
+                          "has records in this course from before they signed in, so they'd be in it twice. "
+                          "Ask a course admin to run Sync bCourses Students, which says how to merge them.")
+
     @api
     @staff_required
     def add_students(emails: str, section_id: str):
         section_id = int(section_id)
         section = Section.query.filter_by(id=section_id, course=get_course()).one()
         check_can_edit(section)
-        access_token = current_token(current_user)
-        for email in parse_emails(emails):
+        # People already in the course need nothing from bCourses. For anyone
+        # else, the course's bCourses students are read once, as a sync reads
+        # them, and matched by email (a bCourses login is a CalNet UID).
+        roster = None
+        emails = [email for email in parse_emails(emails) if email]
+        if not emails:
+            raise Failure("Enter the email of at least one student to add.")
+        for email in emails:
             student = offering_member(email=email)
             if student is not None and student.is_staff:
-                raise Failure("Attempted to add staff: {student.name}")
+                raise Failure(f"{student.email} {staff_role(student)}, so they can't be added as a student.")
             if student is None:
-                # Existing students need no Canvas token; unknown students need a fresh login.
-                if access_token is None:
-                    raise Failure(
-                        "Canvas authorization has expired. Please log out and sign in "
-                        "with Canvas again, then retry adding students."
-                    )
-                try:
-                    found = canvas_service.get_student_from_email(email, access_token)
-                except (InvalidAccessToken, Unauthorized):
-                    raise Failure(
-                        "Canvas authorization is no longer valid. Please log out and sign in "
-                        "with Canvas again, then retry adding students."
-                    )
-                except Exception:
-                    return Failure(
-                        "Adding student failed. Make sure the email is correct "
-                        "and belongs to this class."
-                    )
-
-                if not found:
-                    raise Failure("Could not find email that belongs to this class")
-                canvas_id, canvasname, sid = found
-                student = find_or_add_person(email, canvasname, canvas_id=canvas_id)
-                student.sid = sid or student.sid
-                student.set_role(get_course(), is_staff=False)
+                if roster is None:
+                    roster = bcourses_roster("look up students who aren't in Sections yet")
+                found = find_on_roster(roster, email)
+                if found is None:
+                    raise Failure(f"No student in this course on bCourses has the email {email}.")
+                # Their email as bCourses has it, as a sync or their sign-in would save it.
+                roster_email = found["email"].strip()
+                student = find_or_add_person(roster_email, found["name"], canvas_id=found["canvas_id"])
+                student.sid = found["sid"] or student.sid
+                # Matched by bCourses account, so this may be someone already
+                # here under another email: never turn staff into a student.
+                if student.is_staff:
+                    raise Failure(f"{email} is {student.email} in Sections, who {staff_role(student)}, "
+                                  "so they can't be added as a student.")
+                if student.email.lower() != roster_email.lower():
+                    take_bcourses_email(student, roster_email)
+                if not student.is_member_of(get_course()):
+                    student.set_role(get_course(), is_staff=False)
             add_student_helper(student, section)
         db.session.commit()
         return fetch_section(section_id=section_id)
@@ -1332,45 +1473,33 @@ def create_state_client(app: flask.Flask):
     @api
     @admin_required
     def fetch_to_drop():
-        students = ""
+        """The emails of students to drop from tutoring, comma-separated: those
+        with TUTORING_ABSENCES_TO_DROP unexcused absences, or
+        TUTORING_EXCUSED_TO_DROP excused ones, added up across this course's
+        tutoring sections they're in now. Each session counts once, even if it
+        has more than one attendance row for the student."""
         course = get_course()
-        for student in (
-            User.query.filter(set_contains(User.student_offerings, course))
-            .filter(User.sections.any(Section.course == course))
+        counts = (
+            db.session.query(Attendance.student_id, Attendance.status,
+                             func.count(func.distinct(Attendance.session_id)))
+            .join(Session, Session.id == Attendance.session_id)
+            .join(Section, Section.id == Session.section_id)
+            # Only sections the student is still in, not tutoring they've left.
+            .join(user_section, (user_section.c.section_id == Section.id)
+                  & (user_section.c.user_id == Attendance.student_id))
+            .filter(Section.course == course, Section.name == "Tutoring",
+                    Attendance.status.in_([AttendanceStatus.absent, AttendanceStatus.excused]))
+            .group_by(Attendance.student_id, Attendance.status)
             .all()
-        ):
-            tutoring_section = None
-            absences = []
-            excused = []
-            if student:
-                for section in student.sections_in(course):
-                    if section.name == 'Tutoring':
-                        tutoring_section = section
-            if tutoring_section:
-                excused = (Attendance.query.join(Attendance.session)
-                .filter(
-                    Attendance.student_id == student.id,
-                    Attendance.status == AttendanceStatus.excused,
-                    Session.section_id == tutoring_section.id
-                )
-                .options(joinedload(Attendance.session))
-                .all()
-                )
-            if tutoring_section:
-                absences = (Attendance.query.join(Attendance.session)
-                .filter(
-                    Attendance.student_id == student.id,
-                    Attendance.status == AttendanceStatus.absent,
-                    Session.section_id == tutoring_section.id
-                )
-                .options(joinedload(Attendance.session))
-                .all()
-                )
-            if (len(absences) >= 1 or len(excused) >= 3):
-                students += student.email + ", "
+        )
+        thresholds = {AttendanceStatus.absent: TUTORING_ABSENCES_TO_DROP,
+                      AttendanceStatus.excused: TUTORING_EXCUSED_TO_DROP}
+        to_drop = {student_id for student_id, status, count in counts if count >= thresholds[status]}
+        emails = sorted(email for (email,) in db.session.query(User.email).filter(
+            User.id.in_(to_drop), set_contains(User.student_offerings, course))) if to_drop else []
         return {
             **refresh_state(),
-            "custom": {"students": students[:-2]},
+            "custom": {"students": ", ".join(emails)},
         }
 
     @api
@@ -1395,7 +1524,8 @@ def create_state_client(app: flask.Flask):
                 Section.name == 'Discussion',
                 Section.course == get_course()
             )
-            .options(joinedload(Attendance.session))
+            # Only each session's start time: not its section and roster, nor the student.
+            .options(joinedload(Attendance.session).lazyload(Session.section), lazyload(Attendance.student))
             .all()
             )
             discussion_present_days = [attendance.session.start_time for attendance in attendances]
@@ -1415,7 +1545,8 @@ def create_state_client(app: flask.Flask):
                 Section.name == 'Lab',
                 Section.course == get_course()
             )
-            .options(joinedload(Attendance.session))
+            # Only each session's start time: not its section and roster, nor the student.
+            .options(joinedload(Attendance.session).lazyload(Session.section), lazyload(Attendance.student))
             .all()
             )
             lab_present_days = [attendance.session.start_time for attendance in attendances]
@@ -1434,7 +1565,8 @@ def create_state_client(app: flask.Flask):
                 Section.name == 'Tutoring',
                 Section.course == get_course()
             )
-            .options(joinedload(Attendance.session))
+            # Only each session's start time: not its section and roster, nor the student.
+            .options(joinedload(Attendance.session).lazyload(Session.section), lazyload(Attendance.student))
             .all()
             )
             tutoring_present_days = [attendance.session.start_time for attendance in attendances]

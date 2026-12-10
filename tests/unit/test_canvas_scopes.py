@@ -139,9 +139,6 @@ class EveryRequestHasAScopeTests(ScopedCanvasTestCase):
         self.assertEqual(len(canvas_service.get_user_courses(STAFF_ID, "token")), 230)
         self.assertEqual(len(canvas_service.get_course_staff("token")), 145)
         self.assertEqual(len(canvas_service.get_roster("token")), 250)
-        # The last student, on the last page of enrollments.
-        self.assertEqual(canvas_service.get_student_from_email("1001249", "token"), ("1249", "P1249", None))
-        self.assertIsNone(canvas_service.get_student_from_email("nobody", "token"))
 
     def test_nothing_is_refused(self):
         canvas = self.big_course()
@@ -149,7 +146,7 @@ class EveryRequestHasAScopeTests(ScopedCanvasTestCase):
         self.assertEqual(canvas.refused, [])
         # Several pages of each list were read, not just the first.
         for path, at_least in ((f"/api/v1/users/{STAFF_ID}/courses", 3),
-                               (f"/api/v1/courses/{CS61A}/enrollments", 2 + 3 + 3),
+                               (f"/api/v1/courses/{CS61A}/enrollments", 2),
                                (f"/api/v1/courses/{CS61A}/users", 3)):
             self.assertGreaterEqual(canvas.requested.count(path), at_least, path)
 

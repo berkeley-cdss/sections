@@ -15,6 +15,9 @@ class OfferingsPagesTests(CourseTestCase):
         self.assertIn(f'value="{UNSET_UP}"', page)
         self.assertIn("2026-08 | CS 70 | CS 70 - LEC 001", page)
         self.assertNotIn(f'value="{CS61A}"', page)  # already set up
+        # Choosing nothing importable imports nothing.
+        response = self.post("/offerings/new", data={"offerings": ["999"]}, follow_redirects=True)
+        self.assertIn("No course offering imported.", response.get_data(as_text=True))
         # Only courses the user is staff in can be imported.
         response = self.post("/offerings/new", data={"offerings": [str(UNSET_UP), str(DATA8), "999"]})
         self.assertTrue(response.headers["Location"].endswith("/offerings"))
@@ -75,7 +78,8 @@ class OfferingsPagesTests(CourseTestCase):
         db.session.commit()
         self.assertIn(f'action="/offerings/{DATA8}/remove"', self.get("/offerings").get_data(as_text=True))
         self.post(f"/offerings/{DATA8}/remove")
-        self.assertIsNone(Offering.query.filter_by(canvas_id=DATA8).one_or_none())
+        self.assertTrue(Offering.query.filter_by(canvas_id=DATA8).one().hidden)
+        self.assertNotIn(f"/offerings/{DATA8}/", self.get("/offerings").get_data(as_text=True))
 
     def test_admins_remove_offerings_and_keep_their_data(self):
         self.make_cs61a_admin()
@@ -97,20 +101,32 @@ class OfferingsPagesTests(CourseTestCase):
         self.assertEqual(self.get(f"/offerings/{CS61A}/remove").status_code, 404)
         self.assertIsNotNone(Offering.query.filter_by(canvas_id=CS61A).one_or_none())
 
-        # A course linked from the monorepo: removing it keeps its sections under
-        # "cs61a". Staff are told to ask a maintainer, and the log has the command.
-        with self.assertLogs(self.app.logger, "INFO") as logs:
-            response = self.post(f"/offerings/{CS61A}/remove", follow_redirects=True)
-        page = response.get_data(as_text=True)
-        self.assertIn("Ask a Sections maintainer to restore them.", page)
-        self.assertNotIn("flask", page)
-        self.assertIn(f"flask --app server.main link-offering {CS61A} cs61a ", "\n".join(logs.output))
-        self.assertIsNone(Offering.query.filter_by(canvas_id=CS61A).one_or_none())
+        # A course linked from the monorepo is hidden, not deleted, so it keeps
+        # its key "cs61a" and importing it again brings its sections back (#101).
+        response = self.post(f"/offerings/{CS61A}/remove", follow_redirects=True)
+        self.assertIn("import it again to restore them", response.get_data(as_text=True))
+        self.assertTrue(Offering.query.filter_by(canvas_id=CS61A).one().hidden)
         self.assertNotIn(f"/offerings/{CS61A}/", self.get("/offerings").get_data(as_text=True))
+        self.assertEqual(self.get(f"/offerings/{CS61A}/").status_code, 404)
+        self.assertEqual(self.api("refresh_state").status_code, 404)
+        self.assertEqual(self.post(f"/offerings/{CS61A}/remove").status_code, 404)  # already hidden
         self.assertIsNotNone(db.session.get(Section, self.section_id))
-        self.app.test_cli_runner().invoke(args=["link-offering", str(CS61A), "cs61a", "CS 61A"])
+        self.assertIn(f'value="{CS61A}"', self.get("/offerings/new").get_data(as_text=True))
+        self.post("/offerings/new", data={"offerings": [str(CS61A)]})
+        offering = Offering.query.filter_by(canvas_id=CS61A).one()
+        self.assertEqual((offering.key, offering.hidden), ("cs61a", False))
         sections = self.api("refresh_state").get_json()["data"]["sections"]
         self.assertEqual([s["id"] for s in sections], [str(self.section_id)])
+
+        # A maintainer can show it again with link-offering too, e.g. when no one
+        # who can import it is around; a different key is still refused.
+        self.post(f"/offerings/{CS61A}/remove")
+        cli = self.app.test_cli_runner()
+        self.assertIn("already linked", cli.invoke(args=["link-offering", str(CS61A), "other", "CS 61A"]).output)
+        self.assertTrue(Offering.query.filter_by(canvas_id=CS61A).one().hidden)
+        self.assertIn("Showed hidden", cli.invoke(args=["link-offering", str(CS61A), "cs61a", "CS 61A"]).output)
+        self.assertFalse(Offering.query.filter_by(canvas_id=CS61A).one().hidden)
+        self.assertEqual(len(self.api("refresh_state").get_json()["data"]["sections"]), 1)
 
         # A course imported here comes back with its sections by importing it again.
         self.post("/offerings/new", data={"offerings": [str(UNSET_UP)]})
@@ -120,6 +136,17 @@ class OfferingsPagesTests(CourseTestCase):
         self.assertIn("import it again to restore them", response.get_data(as_text=True))
         self.post("/offerings/new", data={"offerings": [str(UNSET_UP)]})
         self.assertEqual(len(self.api("refresh_state", UNSET_UP).get_json()["data"]["sections"]), 1)
+
+    def test_link_offering_command(self):
+        cli = self.app.test_cli_runner()
+        result = cli.invoke(args=["link-offering", str(UNSET_UP), "cs70", "CS 70"])
+        self.assertIn(f"Linked Canvas course {UNSET_UP} to 'cs70' as CS 70.", result.output)
+        offering = Offering.query.filter_by(canvas_id=UNSET_UP).one()
+        self.assertEqual((offering.key, offering.name, offering.hidden), ("cs70", "CS 70", False))
+        # Neither the Canvas ID nor the key can be linked twice, and too-big IDs don't fit.
+        self.assertIn("already linked", cli.invoke(args=["link-offering", "404", "cs70", "CS 10"]).output)
+        self.assertIsNone(Offering.query.filter_by(canvas_id=404).one_or_none())
+        self.assertIn("too big", cli.invoke(args=["link-offering", "30000002702310", "cs10", "CS 10"]).output)
 
     def test_offerings_without_a_start_date_say_so(self):
         db.session.add(Offering(canvas_id=404, key="404", name="CS 10 - LEC 001", code="CS 10"))
