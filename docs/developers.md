@@ -94,3 +94,17 @@ The workflow's `flags` set production's scaling. Change them there, not in the C
 Python runs one thread at a time per worker, so an instance's throughput is set by CPU, not threads. A course page load (`refresh_state`) takes about 100 ms for CS 61A's 1,700 students and 120 sections, so an instance serves about 10 a second. Ten instances serve about 100 a second.
 
 `scripts/load-test.py` checks this against a deployment. It acts as a course's students through the API, using a course admin's API key: it loads pages, and with `--enroll` it joins and leaves sections, as students do when self-enrollment opens. With `--enroll`, a student only joins a type of section they aren't in, and leaves it again if they got in, so enrollments end as they started (it lists anyone it couldn't take back out). They change while it runs, though, so don't use `--enroll` on a course students are using. See the script's help (`--help`) for its options.
+
+### Outbound Network
+
+Roster photos come from the Cal 1 Card API (C1C), which only answers allowlisted addresses. Cloud Run's outbound requests normally leave from addresses Google picks, so production sends all of them through a Cloud NAT with one fixed address, which C1C allowlists. The workflow's `--network`, `--subnet` and `--vpc-egress=all-traffic` flags do that (Direct VPC egress). Every outbound request goes that way, including Canvas and Cloud SQL, which work the same through it.
+
+These were made by hand in `production-cdss-web-apps`, region `us-west1`, and shared with any other service that needs a fixed address:
+
+- VPC network `cdss-web-apps-vpc`, with subnet `cloud-run-us-west1` (`10.8.0.0/24`, Private Google Access on). Each instance takes an address or two from it, including the old revision's while a deploy shifts traffic.
+- Static address `cdss-web-apps-egress-ip`, the one C1C allowlists. It's not the load balancer's address, which only receives requests.
+- Cloud Router `cdss-web-apps-router` and Cloud NAT `cdss-web-apps-nat`, which logs only errors.
+
+Staging and PR previews have no fixed address, so C1C would refuse them: they have no C1C settings and show placeholder photos. Local development uses made-up photos (`MOCK_C1C`).
+
+The C1C settings are `C1C_API_DOMAIN` in the workflow's `env_vars` and two secrets in `production-cdss-web-apps`, `sections-c1c-api-username` and `sections-c1c-api-password`, which `sections-app` needs Secret Manager Secret Accessor on, like the others. A deploy fails if a secret it names doesn't exist.
