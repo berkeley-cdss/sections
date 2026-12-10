@@ -1,8 +1,9 @@
 """Student photos from the Cal 1 Card office's API (C1C), for roster photos.
 
 Works like seating's server/services/c1c/__init__.py, which has used this API
-since 2024, and takes the same settings. C1C only answers requests from
-allowlisted addresses, so requests go through C1C_PROXY_URL when it's set.
+since 2024, and its settings have the same names. C1C only answers requests from
+allowlisted addresses. In production they leave from the fixed address of the
+project's Cloud NAT, which C1C allowlists, so anywhere else C1C turns them away.
 """
 
 import logging
@@ -84,13 +85,11 @@ def get_photo(sid: str) -> tuple[bytes, str] | None:
 # took. Pauses C1C after an error or a status other than 200 or 404.
 def ask_c1c(sid: str) -> tuple[bytes, str] | None:
     config = current_app.config
-    proxy_url = config.get("C1C_PROXY_URL")
     started_at = time.perf_counter()
     try:
         response = requests.get(
             config["C1C_API_DOMAIN"].rstrip("/") + f"/c1c-api/v1/photo/{sid}",
             auth=(config["C1C_API_USERNAME"], config["C1C_API_PASSWORD"]),
-            proxies={"http": proxy_url, "https": proxy_url} if proxy_url else None,
             timeout=TIMEOUT,
         )
     except requests.RequestException as error:
@@ -110,8 +109,8 @@ def ask_c1c(sid: str) -> tuple[bytes, str] | None:
     if not response.content:
         c1c_log.warning("c1c_photo empty status=200 ms=%.1f", elapsed_ms)
         return None
-    # A proxy or C1C can answer 200 with an HTML or JSON error page; don't keep
-    # that as the student's photo.
+    # C1C, or a gateway in front of it, can answer 200 with an HTML or JSON error
+    # page; don't keep that as the student's photo.
     content_type = response.headers.get("Content-Type", "")
     if not content_type.startswith("image/"):
         c1c_log.warning("c1c_photo not_image type=%s ms=%.1f", content_type or "none", elapsed_ms)

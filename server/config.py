@@ -101,13 +101,12 @@ def load_config(app: flask.Flask):
         API_KEY_ROLE_MAX_AGE=int(os.getenv("API_KEY_ROLE_MAX_AGE") or DEFAULT_ROLE_MAX_AGE),
         # Proxies in front of Cloud Run, so failed API key attempts are counted per client (api_keys.py).
         TRUSTED_PROXY_HOPS=_trusted_proxy_hops(),
-        # Cal 1 Card photo API (c1c_service.py), with the same settings as
-        # seating. Development uses made-up photos unless MOCK_C1C=false.
+        # Cal 1 Card photo API (c1c_service.py), with the same setting names as
+        # seating's. Development uses made-up photos unless MOCK_C1C=false.
         MOCK_C1C=is_dev and os.getenv("MOCK_C1C", "true").lower() == "true",
         C1C_API_DOMAIN=os.getenv("C1C_API_DOMAIN"),
         C1C_API_USERNAME=os.getenv("C1C_API_USERNAME"),
         C1C_API_PASSWORD=os.getenv("C1C_API_PASSWORD"),
-        C1C_PROXY_URL=os.getenv("C1C_PROXY_URL"),
         # How long, in seconds, the server keeps a C1C photo: 10 days by default,
         # since staff open each section about weekly (seating keeps them 90 days).
         # Restarting the server clears them sooner.

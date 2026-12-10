@@ -64,9 +64,9 @@ class RosterPhotoTests(CourseTestCase):
     def use_real_c1c(self):
         self.app.config.update(MOCK_C1C=False, C1C_API_DOMAIN="https://c1c.test/",
                                C1C_API_USERNAME="user", C1C_API_PASSWORD="password",
-                               C1C_PROXY_URL="http://proxy.test", C1C_PHOTO_CACHE_LIFE=60)
+                               C1C_PHOTO_CACHE_LIFE=60)
 
-    def test_real_api_is_asked_through_the_proxy_as_seating_does(self):
+    def test_real_api_is_asked_as_seating_does(self):
         self.use_real_c1c()
         with patch("server.c1c_service.requests.get") as request:
             request.return_value.status_code = 200
@@ -76,8 +76,7 @@ class RosterPhotoTests(CourseTestCase):
         self.assertEqual((response.status_code, response.mimetype, response.data),
                          (200, "image/jpeg", b"jpeg"))
         request.assert_called_once_with(
-            "https://c1c.test/c1c-api/v1/photo/3030000000", auth=("user", "password"),
-            proxies={"http": "http://proxy.test", "https": "http://proxy.test"}, timeout=(3, 5))
+            "https://c1c.test/c1c-api/v1/photo/3030000000", auth=("user", "password"), timeout=(3, 5))
 
     def test_c1c_is_not_asked_without_a_username_or_password(self):
         for missing_setting in ("C1C_API_USERNAME", "C1C_API_PASSWORD"):
@@ -185,7 +184,7 @@ class RosterPhotoTests(CourseTestCase):
                 with patch("server.c1c_service.requests.get") as request, \
                         self.assertLogs("sections.c1c", "INFO") as logs:
                     request.return_value.status_code = 200
-                    request.return_value.content = b"<html>Proxy error</html>"
+                    request.return_value.content = b"<html>Server error</html>"
                     request.return_value.headers = {"Content-Type": content_type} if content_type else {}
                     self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).status_code, 404)
                     self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).status_code, 404)
@@ -238,14 +237,15 @@ class RosterPhotoTests(CourseTestCase):
         self.use_real_c1c()
         with patch("server.c1c_service.requests.get") as request, \
                 self.assertLogs("sections.c1c", "INFO") as logs:
-            request.return_value.status_code = 407
+            # What C1C answers from an address it hasn't allowlisted.
+            request.return_value.status_code = 401
             self.get(PHOTO_URL.format(self.known_id))
-            c1c_service.c1c_paused_until = 0.0  # end the 407's pause, so the timeout reaches C1C
+            c1c_service.c1c_paused_until = 0.0  # end the 401's pause, so the timeout reaches C1C
             # requests' own error messages include the URL, and so the SID.
             request.side_effect = requests.ReadTimeout("/c1c-api/v1/photo/3030000000 timed out")
             self.get(PHOTO_URL.format(self.known_id))
         self.assertEqual([record.levelname for record in logs.records], ["WARNING"] * 4)
-        self.assertIn("c1c_photo status=407 ms=", logs.output[0])
+        self.assertIn("c1c_photo status=401 ms=", logs.output[0])
         self.assertIn("c1c_paused seconds=60", logs.output[1])
         self.assertIn("c1c_photo error=ReadTimeout ms=", logs.output[2])
         self.assertNotIn("3030000000", "\n".join(logs.output))
