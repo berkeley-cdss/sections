@@ -11,9 +11,9 @@ from tests.unit.support import CourseTestCase
 GET_ROSTER = "server.state.canvas_service.get_roster"
 
 
-def entry(canvas_id, email, name=None):
+def entry(canvas_id, email, name=None, sid=None):
     """A student as canvas_service.get_roster lists them."""
-    return {"canvas_id": canvas_id, "email": email, "name": name or f"Student {canvas_id}"}
+    return {"canvas_id": canvas_id, "email": email, "name": name or f"Student {canvas_id}", "sid": sid}
 
 
 class AddStudentsTests(CourseTestCase):
@@ -78,6 +78,21 @@ class AddStudentsTests(CourseTestCase):
         get_roster.assert_called_once()
         # Each is in one lab at a time, so this lab ends up with all of them.
         self.assertEqual(self.section_emails(), ["a@test", "b@test", "c@test", "known@test"])
+
+    def test_saves_the_sid_from_the_roster(self):
+        result, _ = self.add_with_roster("new@test", [entry("555", "new@test", sid="3030000000")])
+        self.assertTrue(result["success"], result)
+        db.session.remove()
+        self.assertEqual(User.query.filter_by(email="new@test").one().sid, "3030000000")
+
+    def test_a_missing_sid_keeps_the_one_already_saved(self):
+        known = db.session.get(User, self.known_id)
+        known.sid = "3030000001"
+        db.session.commit()
+        result, _ = self.add_with_roster("known-new@test", [entry("2", "known-new@test")])
+        self.assertTrue(result["success"], result)
+        db.session.remove()
+        self.assertEqual(db.session.get(User, self.known_id).sid, "3030000001")
 
     def test_someone_not_on_the_roster_adds_no_one(self):
         result, _ = self.add_with_roster("a@test missing@test", [entry("555", "a@test")])

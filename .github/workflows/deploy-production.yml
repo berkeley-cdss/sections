@@ -203,6 +203,9 @@ jobs:
           #   max_connections (200, shared with oh, which takes up to 90, and
           #   seating). While a deploy shifts traffic, the old revision's
           #   instances overlap the new one's, so avoid deploying during a rush.
+          # Network (see docs/developers.md, "Outbound network"): every outbound
+          # request leaves through the cdss-web-apps-nat Cloud NAT, from the fixed
+          # address that the Cal 1 Card API (C1C) allowlists for roster photos.
           # Removing a flag here doesn't reset it: set the new value (say
           # --min-instances=0) for one deploy instead.
           flags: >-
@@ -210,6 +213,9 @@ jobs:
             --min-instances=1
             --max-instances=10
             --concurrency=8
+            --network=cdss-web-apps-vpc
+            --subnet=cloud-run-us-west1
+            --vpc-egress=all-traffic
           # This file is the whole configuration: a variable or secret removed
           # here is removed from the service, not kept from an earlier deploy.
           env_vars_update_strategy: overwrite
@@ -226,6 +232,9 @@ jobs:
           #   (docs/developers.md).
           # - CLOUD_SQL_INSTANCE, DB_USER, DB_NAME: Cloud SQL IAM database auth as
           #   the service's own account; no password.
+          # - C1C_API_DOMAIN, with the C1C_API_ secrets: Cal 1 Card photos for
+          #   rosters (server/c1c_service.py). C1C only answers the Cloud NAT's
+          #   address (the network flags above).
           env_vars: |
             FLASK_ENV=production
             RUN_MIGRATIONS=${{ github.event_name == 'push' }}
@@ -235,7 +244,10 @@ jobs:
             CLOUD_SQL_INSTANCE=production-cdss-web-apps:us-west1:production-cdss-web-apps-1
             DB_USER=sections-app@production-cdss-web-apps.iam
             DB_NAME=sections
+            C1C_API_DOMAIN=https://c1c-api.sait-west.berkeley.edu
           secrets: |
             CANVAS_CLIENT_ID=sections-canvas-client-id:latest
             CANVAS_CLIENT_SECRET=sections-canvas-client-secret:latest
             SECRET_KEY=sections-secret-key:latest
+            C1C_API_USERNAME=sections-c1c-api-username:latest
+            C1C_API_PASSWORD=sections-c1c-api-password:latest
