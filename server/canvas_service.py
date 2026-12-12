@@ -4,6 +4,7 @@ from canvasapi.paginated_list import PaginatedList
 from canvasapi.user import User as CanvasUser
 from canvasapi.util import combine_kwargs
 from flask import current_app
+from requests.adapters import HTTPAdapter
 
 from server.fake_canvas import FakeCanvas, FakeCourse
 from server.models import can_be_offering
@@ -22,6 +23,23 @@ SCOPES = [
 # Enrollment types as the user courses endpoint reports them.
 STAFF_ENROLLMENT_TYPES = {"ta", "teacher"}
 
+# Seconds to wait for each Canvas request, as (connect, read), so a hung Canvas
+# can't hold a request thread for the server's whole timeout. The read limit is
+# generous because one page of a large roster can take bCourses a while.
+REQUEST_TIMEOUT = (5, 30)
+
+
+class _TimeoutAdapter(HTTPAdapter):
+    """Gives each request a timeout: canvasapi sets none and has no setting for one."""
+
+    def __init__(self, timeout):
+        super().__init__()
+        self.timeout = timeout
+
+    def send(self, request, **kwargs):
+        kwargs["timeout"] = kwargs.get("timeout") or self.timeout
+        return super().send(request, **kwargs)
+
 
 def is_mock_canvas() -> bool:
     """Whether to use the fake Canvas (fake_canvas.py) rather than bCourses, as in
@@ -32,7 +50,11 @@ def is_mock_canvas() -> bool:
 def _client(access_token: str) -> Canvas | FakeCanvas:
     if is_mock_canvas():
         return FakeCanvas()
-    return Canvas(current_app.config["CANVAS_SERVER_URL"], access_token)
+    client = Canvas(current_app.config["CANVAS_SERVER_URL"], access_token)
+    session = client._Canvas__requester._session
+    session.mount("https://", _TimeoutAdapter(REQUEST_TIMEOUT))
+    session.mount("http://", _TimeoutAdapter(REQUEST_TIMEOUT))
+    return client
 
 
 def revoke_token(access_token: str):
