@@ -23,9 +23,10 @@ SCOPES = [
 # Enrollment types as the user courses endpoint reports them.
 STAFF_ENROLLMENT_TYPES = {"ta", "teacher"}
 
-# Seconds to wait for each Canvas request, as in seating, so a hung Canvas can't
-# hold a request thread for the server's whole timeout.
-REQUEST_TIMEOUT = 10
+# Seconds to wait for each Canvas request, as (connect, read), so a hung Canvas
+# can't hold a request thread for the server's whole timeout. The read limit is
+# generous because one page of a large roster can take bCourses a while.
+REQUEST_TIMEOUT = (5, 30)
 
 
 class _TimeoutAdapter(HTTPAdapter):
