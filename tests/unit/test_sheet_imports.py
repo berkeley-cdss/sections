@@ -9,7 +9,9 @@ from canvasapi.exceptions import Forbidden, InvalidAccessToken, Unauthorized
 
 from flask import g
 
-from server.import_sheet import import_enrollment, import_sections, parse_time_string
+from server.import_sheet import (
+    import_enrollment, import_enrollment_from_url, import_sections, import_sections_from_url, parse_time_string,
+)
 from server.models import Failure, Offering, Section, User, db
 from tests.unit.support import CS61A, DATA8, CourseTestCase, canvas_course, lab
 
@@ -121,6 +123,19 @@ class SheetImportsTests(CourseTestCase):
 
 
 ENROLLMENT_HEADER = ["Student Email", "Student Name", "Staff Email", "Location", "Day", "Start", "Type"]
+
+
+class SheetReadErrorTests(CourseTestCase):
+    def test_a_sheet_that_cant_be_read_logs_why(self):
+        # Staff are told to share the sheet; the log keeps the real cause.
+        for import_from_url, sheet in ((import_sections_from_url, "Sections"), (import_enrollment_from_url, "Enrollment")):
+            with self.subTest(sheet=sheet), self.app.test_request_context(), \
+                    patch("server.import_sheet.read_spreadsheet", side_effect=RuntimeError("SERVICE_DISABLED")), \
+                    self.assertLogs(self.app.logger, "ERROR") as logs:
+                with self.assertRaisesRegex(Failure, f"sheet named '{sheet}'"):
+                    import_from_url("https://docs.google.com/spreadsheets/d/abc/edit")
+            self.assertIn(f"Couldn't read the '{sheet}' sheet", logs.output[0])
+            self.assertIn("SERVICE_DISABLED", logs.output[0])
 
 
 class EnrollmentImportTests(CourseTestCase):
