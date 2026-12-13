@@ -29,6 +29,13 @@ def sheet_read_error(sheet_name: str) -> str:
     )
 
 
+def log_sheet_read_error(sheet_name: str) -> None:
+    """Log the exception being handled. Staff see only sheet_read_error's advice
+    about sharing, which is wrong when the cause is elsewhere: a Sheets API that
+    isn't enabled in the project, say, or a missing sheet."""
+    current_app.logger.exception("Couldn't read the '%s' sheet", sheet_name)
+
+
 DAYS = ["M", "T", "W", "Th", "F"]
 # 08:30a, as the Settings tab shows times, or 8:30 AM, as Google Sheets shows
 # them (seconds optional, any case). am or pm is required: 10:00 is ambiguous.
@@ -287,6 +294,7 @@ def import_sections_from_url(url: str):
             sheet_name="Sections",
         )
     except Exception:
+        log_sheet_read_error("Sections")
         raise Failure(sheet_read_error("Sections"))
 
     return import_sections(iter(reader))
@@ -418,6 +426,7 @@ def import_enrollment_from_url(url: str):
             sheet_name="Enrollment",
         )
     except Exception:
+        log_sheet_read_error("Enrollment")
         raise Failure(sheet_read_error("Enrollment"))
 
     import_enrollment(iter(reader))
