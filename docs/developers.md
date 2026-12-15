@@ -97,11 +97,12 @@ The workflow can't grant itself access, so these were done once, by hand. Produc
    ```
    gcloud iam service-accounts add-iam-policy-binding sections-gh-actions-deployer@production-cdss-web-apps.iam.gserviceaccount.com --project=production-cdss-web-apps --role=roles/iam.workloadIdentityUser --member=principal://iam.googleapis.com/projects/272077945922/locations/global/workloadIdentityPools/github/subject/repo:berkeley-cdss@54645544/sections@1348774563:environment:production
    ```
-3. **The deployer can deploy the service as `sections-app`.**
+3. **The deployer can deploy the service as `sections-app`, on the subnet.** The last command lets it put the service on `cloud-run-us-west1` (see [Outbound Network](#outbound-network)); without it, a deploy with `--subnet` is denied.
 
    ```
    gcloud projects add-iam-policy-binding production-cdss-web-apps --member=serviceAccount:sections-gh-actions-deployer@production-cdss-web-apps.iam.gserviceaccount.com --role=roles/run.developer --condition=None
    gcloud iam service-accounts add-iam-policy-binding sections-app@production-cdss-web-apps.iam.gserviceaccount.com --project=production-cdss-web-apps --member=serviceAccount:sections-gh-actions-deployer@production-cdss-web-apps.iam.gserviceaccount.com --role=roles/iam.serviceAccountUser
+   gcloud compute networks subnets add-iam-policy-binding cloud-run-us-west1 --region=us-west1 --project=production-cdss-web-apps --member=serviceAccount:sections-gh-actions-deployer@production-cdss-web-apps.iam.gserviceaccount.com --role=roles/compute.networkUser
    ```
 4. **`sections-app` can reach the database and read its secrets.** Without a secret, the deploy fails with "Permission denied on secret". Grant each new secret the workflow adds to `secrets` the same way.
 
@@ -109,7 +110,7 @@ The workflow can't grant itself access, so these were done once, by hand. Produc
    for role in roles/cloudsql.client roles/cloudsql.instanceUser; do
      gcloud projects add-iam-policy-binding production-cdss-web-apps --member=serviceAccount:sections-app@production-cdss-web-apps.iam.gserviceaccount.com --role=$role --condition=None
    done
-   for secret in sections-canvas-client-id sections-canvas-client-secret sections-secret-key; do
+   for secret in sections-canvas-client-id sections-canvas-client-secret sections-secret-key sections-c1c-api-username sections-c1c-api-password; do
      gcloud secrets add-iam-policy-binding $secret --project=production-cdss-web-apps --member=serviceAccount:sections-app@production-cdss-web-apps.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor
    done
    ```
