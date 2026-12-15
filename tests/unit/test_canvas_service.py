@@ -3,7 +3,9 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import requests
 from flask import g
+from requests.adapters import HTTPAdapter
 
 from server import canvas_service
 from server.models import MAX_OFFERING_CANVAS_ID, Offering
@@ -51,6 +53,22 @@ class UserCoursesTests(AppTestCase):
         with self.app.app_context():
             courses = canvas_service.get_user_courses(1, "token")
         self.assertEqual(set(courses), {"1527317", str(MAX_OFFERING_CANVAS_ID)})
+
+
+class TimeoutTests(AppTestCase):
+    def test_every_canvas_request_has_a_timeout(self):
+        """canvasapi sets no timeout, so a hung Canvas would hold the request's
+        thread for the server's whole timeout."""
+        timeouts = []
+
+        def send(adapter, request, **kwargs):
+            timeouts.append(kwargs.get("timeout"))
+            raise requests.ConnectTimeout("Canvas didn't answer")
+
+        with self.app.app_context(), patch.object(HTTPAdapter, "send", send):
+            with self.assertRaises(requests.ConnectTimeout):
+                canvas_service.get_profile(1, "token")
+        self.assertEqual(timeouts, [canvas_service.REQUEST_TIMEOUT])
 
 
 class FakeCanvasCourseStaffTests(AppTestCase):
