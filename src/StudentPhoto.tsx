@@ -18,7 +18,8 @@ const RETRY_DELAYS = [5, 15, 45, 90];
 
 // Input: studentID, whose Cal 1 Card photo to show, and its size in pixels.
 // Output: the photo, or seating's gray placeholder if there isn't one.
-// Description: Only for staff pages: the server refuses everyone else. For a
+// Description: Staff may see any student's photo, and a student only their
+// own (on their History page): the server refuses anything else. For a
 // student without a photo, the server redirects to the placeholder, which loads,
 // so nothing more is asked. A photo that fails to load (503: C1C busy, paused or
 // failing) shows the placeholder and is tried again after RETRY_DELAYS. alt is

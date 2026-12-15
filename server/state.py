@@ -1413,7 +1413,8 @@ def create_state_client(app: flask.Flask):
     # Output: their Cal 1 Card photo; a redirect to the placeholder if they have
     # none; or 503 with Retry-After if C1C couldn't say just now.
     # Description: A plain GET, not @api, so an <img> tag can load it. Staff
-    # only, and only for people in this course. get_photo keeps photos in the
+    # see anyone in this course; a student sees only their own, on their
+    # History page. get_photo keeps photos in the
     # server's cache; "private" keeps shared caches from storing them. An <img>
     # can't see a response's status, only whether it got an image: "no photo"
     # loads the placeholder, so StudentPhoto.tsx stops there, and "try later"
@@ -1421,7 +1422,7 @@ def create_state_client(app: flask.Flask):
     @bp.route("/api/students/<int:user_id>/photo")
     @login_required
     def student_photo(user_id: int):
-        if not current_user.is_staff:
+        if not current_user.is_staff and user_id != current_user.id:
             abort(403)
         student = offering_member(id=user_id)
         try:

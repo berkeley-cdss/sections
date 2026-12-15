@@ -47,8 +47,8 @@ export default function HistoryPage({ userID }: Props): React.ReactNode {
       <Row>
         <Col>
           <div className="d-flex align-items-center gap-3 mb-2">
-            {/* userID is set only when staff look at someone else's history. */}
-            {userID != null && <StudentPhoto studentID={userID} size={120} />}
+            {/* Staff see the student's photo; a student sees their own. */}
+            <StudentPhoto studentID={user.id} size={120} />
             <h1 className="h2 mb-0">
               {user.name}
               <Pronouns of={user} />

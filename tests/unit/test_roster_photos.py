@@ -37,9 +37,19 @@ class RosterPhotoTests(CourseTestCase):
         self.assertEqual(response.mimetype, "image/svg+xml")
         self.assertEqual(response.headers["Cache-Control"], "private, max-age=604800")
 
-    def test_students_cannot_see_photos(self):
+    def test_students_see_their_own_photo(self):
         self.sign_in(self.known)
-        self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).status_code, 403)
+        response = self.get(PHOTO_URL.format(self.known_id))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "image/svg+xml")
+
+    def test_students_cannot_see_other_students_photos(self):
+        classmate = User(email="classmate@test", name="Classmate", sid="3031111111")
+        classmate.set_role(str(CS61A), is_staff=False)
+        db.session.add(classmate)
+        db.session.commit()
+        self.sign_in(self.known)
+        self.assertEqual(self.get(PHOTO_URL.format(classmate.id)).status_code, 403)
 
     def test_signed_out_requests_get_401(self):
         self.client.delete_cookie("session")
