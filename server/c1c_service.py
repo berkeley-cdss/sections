@@ -35,12 +35,24 @@ PAUSE_AFTER_FAILURE = 60
 # The time.monotonic() at which C1C may be asked again.
 c1c_paused_until = 0.0
 
+# Seconds a photo waits for a free C1C slot. A page asks for all its photos at
+# once, and a C1C call takes about 0.3 seconds, so a short wait lets most of them
+# through instead of sending them back to the browser, whose retries are few.
+SLOT_WAIT = 1
+
 # Seconds a photo that found every C1C slot in use should wait before asking again.
 RETRY_WHEN_BUSY = 5
 
-# The image types kept from C1C, which sends JPEGs. Others, like SVG (which can
-# hold a script), are treated as a failed reply rather than sent on from this site.
-PHOTO_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
+# How each kept image type's file starts. C1C sends JPEGs (as image/jpeg). The
+# type is taken from the bytes, not C1C's Content-Type, so an odd header can't
+# lose a photo, and anything else, like SVG (which can hold a script) or an error
+# page, is never sent on from this site.
+PHOTO_SIGNATURES = (
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+)
 
 # Saves one photo at a time. cachelib's FileSystemCache counts its files in a
 # file it reads and then rewrites, with no lock, so photos saved at once by
@@ -90,11 +102,12 @@ def get_photo(sid: str) -> tuple[bytes, str] | None:
     if cached_photo is not None:
         return cached_photo
     # Skip C1C while it's paused after a failure, or when MAX_C1C_CALLS calls are
-    # already running, rather than hold this thread waiting.
+    # already running after waiting SLOT_WAIT for one, rather than hold this
+    # thread for long.
     paused_for = c1c_paused_until - time.monotonic()
     if paused_for > 0:
         raise TryLater(math.ceil(paused_for))
-    if not c1c_slots.acquire(blocking=False):
+    if not c1c_slots.acquire(timeout=SLOT_WAIT):
         raise TryLater(RETRY_WHEN_BUSY)
     try:
         photo = ask_c1c(sid)
@@ -108,11 +121,12 @@ def get_photo(sid: str) -> tuple[bytes, str] | None:
 
 
 # Input: sid, a student's ID number.
-# Output: (photo bytes, C1C's content type), or None if C1C has no photo (404).
+# Output: (photo bytes, its type, from photo_type), or None if C1C has no photo (404).
 # Description: Asks C1C once, and logs its status (or error) and how long it
 # took. After an error, a status other than 200 or 404, or a 200 that isn't a
-# photo (empty, or an error page from a gateway in front of C1C), pauses C1C and
-# raises TryLater: the student may still have a photo.
+# photo (like an error page from a gateway in front of C1C), pauses C1C and
+# raises TryLater: the student may still have a photo. An empty 200 raises
+# TryLater without pausing, since it may be about this student alone.
 def ask_c1c(sid: str) -> tuple[bytes, str] | None:
     config = current_app.config
     started_at = time.perf_counter()
@@ -139,16 +153,27 @@ def ask_c1c(sid: str) -> tuple[bytes, str] | None:
         return None
     if not response.content:
         c1c_log.warning("c1c_photo empty status=200 ms=%.1f", elapsed_ms)
-        pause_c1c()
         raise TryLater(PAUSE_AFTER_FAILURE)
     # C1C, or a gateway in front of it, can answer 200 with an HTML or JSON error
     # page; don't keep that as the student's photo.
-    content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
-    if content_type not in PHOTO_TYPES:
-        c1c_log.warning("c1c_photo not_image type=%s ms=%.1f", content_type or "none", elapsed_ms)
+    content_type = photo_type(response.content)
+    if content_type is None:
+        sent_type = response.headers.get("Content-Type", "").split(";")[0].strip()
+        c1c_log.warning("c1c_photo not_image type=%s ms=%.1f", sent_type or "none", elapsed_ms)
         pause_c1c()
         raise TryLater(PAUSE_AFTER_FAILURE)
     return response.content, content_type
+
+
+# Input: photo, the bytes C1C sent.
+# Output: its type (like "image/jpeg") if it's a JPEG, PNG, GIF or WebP, or None.
+def photo_type(photo: bytes) -> str | None:
+    for signature, content_type in PHOTO_SIGNATURES:
+        if photo.startswith(signature):
+            return content_type
+    if photo[:4] == b"RIFF" and photo[8:12] == b"WEBP":
+        return "image/webp"
+    return None
 
 
 # Input/Output: none; sets c1c_paused_until.

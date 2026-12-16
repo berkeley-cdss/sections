@@ -10,6 +10,9 @@ from server.models import User, db
 from tests.unit.support import CS61A, DATA8, CourseTestCase
 
 PHOTO_URL = f"/offerings/{CS61A}/api/students/{{}}/photo"
+# How a JPEG and a PNG start, as C1C would send them.
+JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF"
+PNG = b"\x89PNG\r\n\x1a\n\x00\x00"
 
 
 class RosterPhotoTests(CourseTestCase):
@@ -91,11 +94,11 @@ class RosterPhotoTests(CourseTestCase):
         self.use_real_c1c()
         with patch("server.c1c_service.requests.get") as request:
             request.return_value.status_code = 200
-            request.return_value.content = b"jpeg"
+            request.return_value.content = JPEG
             request.return_value.headers = {"Content-Type": "image/jpeg"}
             response = self.get(PHOTO_URL.format(self.known_id))
         self.assertEqual((response.status_code, response.mimetype, response.data),
-                         (200, "image/jpeg", b"jpeg"))
+                         (200, "image/jpeg", JPEG))
         request.assert_called_once_with(
             "https://c1c.test/c1c-api/v1/photo/3030000000", auth=("user", "password"), timeout=(3, 5))
 
@@ -108,12 +111,13 @@ class RosterPhotoTests(CourseTestCase):
                     self.assertPlaceholder(self.get(PHOTO_URL.format(self.known_id)))
                 request.assert_not_called()
 
-    def test_c1c_is_skipped_and_asked_for_later_when_every_slot_is_in_use(self):
+    def test_c1c_is_skipped_and_asked_for_later_when_every_slot_is_still_in_use(self):
         self.use_real_c1c()
         for _ in range(c1c_service.MAX_C1C_CALLS):
             c1c_service.c1c_slots.acquire()
         try:
-            with patch("server.c1c_service.requests.get") as request:
+            with patch("server.c1c_service.requests.get") as request, \
+                    patch("server.c1c_service.SLOT_WAIT", 0.01):
                 self.assertTryLater(self.get(PHOTO_URL.format(self.known_id)), c1c_service.RETRY_WHEN_BUSY)
             request.assert_not_called()
         finally:
@@ -128,7 +132,7 @@ class RosterPhotoTests(CourseTestCase):
             request.return_value.status_code = 500
             self.assertTryLater(self.get(PHOTO_URL.format(self.known_id)), 60)
             request.return_value.status_code = 200
-            request.return_value.content = b"jpeg"
+            request.return_value.content = JPEG
             request.return_value.headers = {"Content-Type": "image/jpeg"}
             clock.return_value = 1000 + 30.5
             self.assertTryLater(self.get(PHOTO_URL.format(self.known_id)), 30)  # what's left, rounded up
@@ -136,7 +140,7 @@ class RosterPhotoTests(CourseTestCase):
             self.assertTryLater(self.get(PHOTO_URL.format(self.known_id)), 1)
             self.assertEqual(request.call_count, 1)
             clock.return_value = 1000 + 60
-            self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).data, b"jpeg")
+            self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).data, JPEG)
         self.assertEqual(request.call_count, 2)
 
     def test_c1c_errors_and_timeouts_ask_for_the_photo_again_after_the_pause(self):
@@ -152,12 +156,12 @@ class RosterPhotoTests(CourseTestCase):
         self.use_real_c1c()
         with patch("server.c1c_service.requests.get") as request:
             request.return_value.status_code = 200
-            request.return_value.content = b"jpeg"
+            request.return_value.content = JPEG
             request.return_value.headers = {"Content-Type": "image/jpeg"}
             self.get(PHOTO_URL.format(self.known_id))
             response = self.get(PHOTO_URL.format(self.known_id))
         self.assertEqual((response.status_code, response.mimetype, response.data),
-                         (200, "image/jpeg", b"jpeg"))
+                         (200, "image/jpeg", JPEG))
         request.assert_called_once()
 
     def test_c1c_is_asked_again_once_the_photo_is_older_than_its_cache_life(self):
@@ -166,7 +170,7 @@ class RosterPhotoTests(CourseTestCase):
         with patch("server.c1c_service.requests.get") as request, \
                 patch("cachelib.simple.time") as clock:
             request.return_value.status_code = 200
-            request.return_value.content = b"jpeg"
+            request.return_value.content = JPEG
             request.return_value.headers = {"Content-Type": "image/jpeg"}
             clock.return_value = 1000
             self.get(PHOTO_URL.format(self.known_id))
@@ -183,35 +187,40 @@ class RosterPhotoTests(CourseTestCase):
             request.return_value.status_code = 404
             self.assertPlaceholder(self.get(PHOTO_URL.format(self.known_id)))
             request.return_value.status_code = 200
-            request.return_value.content = b"jpeg"
+            request.return_value.content = JPEG
             request.return_value.headers = {"Content-Type": "image/jpeg"}
-            self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).data, b"jpeg")
+            self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).data, JPEG)
         self.assertEqual(request.call_count, 2)
 
-    def test_an_empty_photo_from_c1c_is_a_failure_and_is_not_cached(self):
+    def test_an_empty_photo_from_c1c_is_asked_for_later_without_pausing_c1c(self):
         self.use_real_c1c()
         with patch("server.c1c_service.requests.get") as request, \
                 self.assertLogs("sections.c1c", "INFO") as logs:
             request.return_value.status_code = 200
             request.return_value.content = b""
             self.assertTryLater(self.get(PHOTO_URL.format(self.known_id)), 60)
-            self.assertTryLater(self.get(PHOTO_URL.format(self.known_id)), 60)  # paused: C1C isn't asked
-        request.assert_called_once()
+            self.assertTryLater(self.get(PHOTO_URL.format(self.known_id)), 60)
+        # Not paused: it may be about this student alone, so C1C is asked again.
+        self.assertEqual(request.call_count, 2)
+        self.assertEqual(c1c_service.c1c_paused_until, 0.0)
         self.assertIsNone(cache_store.get(cache_key_photo("3030000000")))
-        self.assertIn("c1c_photo empty", logs.output[-2])
-        self.assertIn("c1c_paused seconds=60", logs.output[-1])
+        self.assertIn("c1c_photo empty", logs.output[-1])
 
     def test_a_reply_from_c1c_that_is_not_a_photo_is_a_failure_and_is_not_cached(self):
-        # An SVG can hold a script, so it isn't sent on from this site either.
-        for content_type, logged_type in (("text/html", "text/html"), (None, "none"),
-                                          ("image/svg+xml", "image/svg+xml")):
-            with self.subTest(content_type):
+        # An SVG can hold a script, so it isn't sent on from this site either,
+        # even when C1C calls it a JPEG.
+        for content_type, logged_type, body in (
+                ("text/html", "text/html", b"<html>Server error</html>"),
+                (None, "none", b"<html>Server error</html>"),
+                ("image/svg+xml", "image/svg+xml", b"<svg><script>alert(1)</script></svg>"),
+                ("image/jpeg", "image/jpeg", b"<svg><script>alert(1)</script></svg>")):
+            with self.subTest(content_type, body=body):
                 self.use_real_c1c()
                 c1c_service.c1c_paused_until = 0.0
                 with patch("server.c1c_service.requests.get") as request, \
                         self.assertLogs("sections.c1c", "INFO") as logs:
                     request.return_value.status_code = 200
-                    request.return_value.content = b"<html>Server error</html>"
+                    request.return_value.content = body
                     request.return_value.headers = {"Content-Type": content_type} if content_type else {}
                     self.assertTryLater(self.get(PHOTO_URL.format(self.known_id)), 60)
                     self.assertTryLater(self.get(PHOTO_URL.format(self.known_id)), 60)
@@ -220,15 +229,39 @@ class RosterPhotoTests(CourseTestCase):
                 self.assertEqual(logs.records[-2].levelname, "WARNING")
                 self.assertIn(f"c1c_photo not_image type={logged_type} ms=", logs.output[-2])
 
-    def test_a_photo_type_with_parameters_is_kept_without_them(self):
+    def test_a_photo_is_kept_whatever_content_type_c1c_gives_it(self):
+        for sent_type in ("application/octet-stream", "image/jpg", None):
+            with self.subTest(sent_type):
+                self.use_real_c1c()
+                cache_store.clear()
+                with patch("server.c1c_service.requests.get") as request:
+                    request.return_value.status_code = 200
+                    request.return_value.content = JPEG
+                    request.return_value.headers = {"Content-Type": sent_type} if sent_type else {}
+                    response = self.get(PHOTO_URL.format(self.known_id))
+                self.assertEqual((response.status_code, response.mimetype, response.data),
+                                 (200, "image/jpeg", JPEG))
+                self.assertEqual(c1c_service.c1c_paused_until, 0.0)
+
+    def test_photo_types_are_told_by_their_first_bytes(self):
+        for photo, content_type in ((JPEG, "image/jpeg"), (PNG, "image/png"),
+                                    (b"GIF89a...", "image/gif"), (b"GIF87a...", "image/gif"),
+                                    (b"RIFF\x00\x00\x00\x00WEBPVP8 ", "image/webp"),
+                                    (b"RIFF\x00\x00\x00\x00WAVEfmt ", None),
+                                    (b"<svg/>", None), (b"\xff\xd8", None)):
+            with self.subTest(photo):
+                self.assertEqual(c1c_service.photo_type(photo), content_type)
+
+    def test_a_photo_waits_briefly_for_a_free_c1c_slot(self):
         self.use_real_c1c()
-        with patch("server.c1c_service.requests.get") as request:
+        with patch("server.c1c_service.c1c_slots") as slots, \
+                patch("server.c1c_service.requests.get") as request:
+            slots.acquire.return_value = True
             request.return_value.status_code = 200
-            request.return_value.content = b"jpeg"
-            request.return_value.headers = {"Content-Type": "Image/JPEG; charset=binary"}
-            response = self.get(PHOTO_URL.format(self.known_id))
-        self.assertEqual((response.status_code, response.mimetype, response.data),
-                         (200, "image/jpeg", b"jpeg"))
+            request.return_value.content = JPEG
+            self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).data, JPEG)
+        slots.acquire.assert_called_once_with(timeout=c1c_service.SLOT_WAIT)
+        slots.release.assert_called_once()
 
     def test_photos_are_saved_to_the_cache_one_at_a_time(self):
         self.use_real_c1c()
@@ -242,24 +275,24 @@ class RosterPhotoTests(CourseTestCase):
         with patch("server.c1c_service.requests.get") as request, \
                 patch.object(cache_store, "set", side_effect=set_and_check):
             request.return_value.status_code = 200
-            request.return_value.content = b"jpeg"
+            request.return_value.content = JPEG
             request.return_value.headers = {"Content-Type": "image/jpeg"}
             self.get(PHOTO_URL.format(self.known_id))
         self.assertEqual(held, [True])
         self.assertFalse(c1c_service.cache_lock.locked())
 
-    def test_the_photo_is_sent_with_the_content_type_c1c_gave_it(self):
+    def test_a_png_photo_is_sent_as_a_png(self):
         self.use_real_c1c()
         with patch("server.c1c_service.requests.get") as request:
             request.return_value.status_code = 200
-            request.return_value.content = b"png"
+            request.return_value.content = PNG
             request.return_value.headers = {"Content-Type": "image/png"}
             first_response = self.get(PHOTO_URL.format(self.known_id))
             cached_response = self.get(PHOTO_URL.format(self.known_id))
         request.assert_called_once()
         for response in (first_response, cached_response):
             self.assertEqual((response.status_code, response.mimetype, response.data),
-                             (200, "image/png", b"png"))
+                             (200, "image/png", PNG))
 
     def test_made_up_photos_are_not_cached(self):
         self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).status_code, 200)
@@ -272,7 +305,7 @@ class RosterPhotoTests(CourseTestCase):
             request.return_value.status_code = 404
             self.get(PHOTO_URL.format(self.known_id))
             request.return_value.status_code = 200
-            request.return_value.content = b"jpeg"
+            request.return_value.content = JPEG
             request.return_value.headers = {"Content-Type": "image/jpeg"}
             self.get(PHOTO_URL.format(self.known_id))
         self.assertEqual([record.levelname for record in logs.records], ["INFO", "INFO"])
@@ -283,7 +316,7 @@ class RosterPhotoTests(CourseTestCase):
         self.use_real_c1c()
         with patch("server.c1c_service.requests.get") as request:
             request.return_value.status_code = 200
-            request.return_value.content = b"jpeg"
+            request.return_value.content = JPEG
             request.return_value.headers = {"Content-Type": "image/jpeg"}
             self.get(PHOTO_URL.format(self.known_id))
             with self.assertNoLogs("sections.c1c"):
