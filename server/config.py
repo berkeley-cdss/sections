@@ -111,9 +111,12 @@ def load_config(app: flask.Flask):
         # since staff open each section about weekly (seating keeps them 90 days).
         # Restarting the server clears them sooner.
         C1C_PHOTO_CACHE_LIFE=int(os.getenv("C1C_PHOTO_CACHE_LIFE") or 3600 * 24 * 10),
-        # Photos are saved as files in .cache, as in seating. Past 5,000 of them
-        # (shared by all courses), the oldest are removed.
-        CACHE_TYPE="FileSystemCache", CACHE_THRESHOLD=5000,
+        # Photos are saved as files in .cache, as in seating. Past 1,000 of them
+        # (shared by all courses), the oldest are removed. On Cloud Run those files
+        # are held in the instance's memory: at about 70 KB a photo, 1,000 take
+        # about 70 MB. Browsers keep each photo for a week, so the cache is mostly
+        # for photos several staff share, and for showing photos while C1C is down.
+        CACHE_TYPE="FileSystemCache", CACHE_THRESHOLD=1000,
         CACHE_DIR=".cache",
         PERMANENT_SESSION_LIFETIME=7200,
         # The __Host- prefix makes browsers accept the cookie only from this site, over https, for
