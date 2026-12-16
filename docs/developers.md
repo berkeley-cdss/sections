@@ -97,11 +97,12 @@ The workflow can't grant itself access, so these were done once, by hand. Produc
    ```
    gcloud iam service-accounts add-iam-policy-binding sections-gh-actions-deployer@production-cdss-web-apps.iam.gserviceaccount.com --project=production-cdss-web-apps --role=roles/iam.workloadIdentityUser --member=principal://iam.googleapis.com/projects/272077945922/locations/global/workloadIdentityPools/github/subject/repo:berkeley-cdss@54645544/sections@1348774563:environment:production
    ```
-3. **The deployer can deploy the service as `sections-app`.**
+3. **The deployer can deploy the service as `sections-app`, on the subnet.** The last command lets it put the service on `cloud-run-us-west1` (see [Outbound Network](#outbound-network)); without it, a deploy with `--subnet` is denied.
 
    ```
    gcloud projects add-iam-policy-binding production-cdss-web-apps --member=serviceAccount:sections-gh-actions-deployer@production-cdss-web-apps.iam.gserviceaccount.com --role=roles/run.developer --condition=None
    gcloud iam service-accounts add-iam-policy-binding sections-app@production-cdss-web-apps.iam.gserviceaccount.com --project=production-cdss-web-apps --member=serviceAccount:sections-gh-actions-deployer@production-cdss-web-apps.iam.gserviceaccount.com --role=roles/iam.serviceAccountUser
+   gcloud compute networks subnets add-iam-policy-binding cloud-run-us-west1 --region=us-west1 --project=production-cdss-web-apps --member=serviceAccount:sections-gh-actions-deployer@production-cdss-web-apps.iam.gserviceaccount.com --role=roles/compute.networkUser
    ```
 4. **`sections-app` can reach the database and read its secrets.** Without a secret, the deploy fails with "Permission denied on secret". Grant each new secret the workflow adds to `secrets` the same way.
 
@@ -109,7 +110,7 @@ The workflow can't grant itself access, so these were done once, by hand. Produc
    for role in roles/cloudsql.client roles/cloudsql.instanceUser; do
      gcloud projects add-iam-policy-binding production-cdss-web-apps --member=serviceAccount:sections-app@production-cdss-web-apps.iam.gserviceaccount.com --role=$role --condition=None
    done
-   for secret in sections-canvas-client-id sections-canvas-client-secret sections-secret-key; do
+   for secret in sections-canvas-client-id sections-canvas-client-secret sections-secret-key sections-c1c-api-username sections-c1c-api-password; do
      gcloud secrets add-iam-policy-binding $secret --project=production-cdss-web-apps --member=serviceAccount:sections-app@production-cdss-web-apps.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor
    done
    ```
@@ -130,3 +131,17 @@ The workflow's `flags` set production's scaling. Change them there, not in the C
 Python runs one thread at a time per worker, so an instance's throughput is set by CPU, not threads. A course page load (`refresh_state`) takes about 100 ms for CS 61A's 1,700 students and 120 sections, so an instance serves about 10 a second. Ten instances serve about 100 a second.
 
 `scripts/load-test.py` checks this against a deployment. It acts as a course's students through the API, using a course admin's API key: it loads pages, and with `--enroll` it joins and leaves sections, as students do when self-enrollment opens. With `--enroll`, a student only joins a type of section they aren't in, and leaves it again if they got in, so enrollments end as they started (it lists anyone it couldn't take back out). They change while it runs, though, so don't use `--enroll` on a course students are using. See the script's help (`--help`) for its options.
+
+### Outbound Network
+
+Roster photos come from the Cal 1 Card API (C1C), which only answers allowlisted addresses. Cloud Run's outbound requests normally leave from addresses Google picks, so production sends all of them through a Cloud NAT with one fixed address, which C1C allowlists. The workflow's `--network`, `--subnet` and `--vpc-egress=all-traffic` flags do that (Direct VPC egress). Every outbound request goes that way, including Canvas and Cloud SQL, which work the same through it.
+
+These were made by hand in `production-cdss-web-apps`, region `us-west1`, and shared with any other service that needs a fixed address:
+
+- VPC network `cdss-web-apps-vpc`, with subnet `cloud-run-us-west1` (`10.8.0.0/24`, Private Google Access on). Each instance takes an address or two from it, including the old revision's while a deploy shifts traffic.
+- Static address `cdss-web-apps-egress-ip`, the one C1C allowlists. It's not the load balancer's address, which only receives requests.
+- Cloud Router `cdss-web-apps-router` and Cloud NAT `cdss-web-apps-nat`, which logs only errors.
+
+Staging and PR previews have no fixed address, so C1C would refuse them: they have no C1C settings and show placeholder photos. Local development uses made-up photos (`MOCK_C1C`).
+
+The C1C settings are `C1C_API_DOMAIN` in the workflow's `env_vars` and two secrets in `production-cdss-web-apps`, `sections-c1c-api-username` and `sections-c1c-api-password`, which `sections-app` needs Secret Manager Secret Accessor on, like the others. A deploy fails if a secret it names doesn't exist.

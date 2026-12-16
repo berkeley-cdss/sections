@@ -96,7 +96,7 @@ class FakeCanvasTests(AppTestCase):
             load_offering(CS169A)
             roster = canvas_service.get_roster("dev_access_token")
             self.assertEqual(find_on_roster(roster, "JX@berkeley.edu"),
-                             {"canvas_id": JIMMY_XU, "email": "jx@berkeley.edu", "name": "Jimmy Xu"})
+                             {"canvas_id": JIMMY_XU, "email": "jx@berkeley.edu", "name": "Jimmy Xu", "sid": "3033033334"})
             # Staff aren't students.
             self.assertIsNone(find_on_roster(roster, "long_yu@berkeley.edu"))
 
