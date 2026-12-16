@@ -1441,6 +1441,8 @@ def create_state_client(app: flask.Flask):
         image, content_type = photo
         response = flask.Response(image, mimetype=content_type)
         response.headers["Cache-Control"] = "private, max-age=604800"
+        # Browsers use the type sent, and never guess a script or page from the bytes.
+        response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
     @api

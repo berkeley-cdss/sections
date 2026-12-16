@@ -38,6 +38,15 @@ c1c_paused_until = 0.0
 # Seconds a photo that found every C1C slot in use should wait before asking again.
 RETRY_WHEN_BUSY = 5
 
+# The image types kept from C1C, which sends JPEGs. Others, like SVG (which can
+# hold a script), are treated as a failed reply rather than sent on from this site.
+PHOTO_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
+
+# Saves one photo at a time. cachelib's FileSystemCache counts its files in a
+# file it reads and then rewrites, with no lock, so photos saved at once by
+# gunicorn's threads could lose count, and the cache could outgrow CACHE_THRESHOLD.
+cache_lock = threading.Lock()
+
 
 class TryLater(Exception):
     """C1C was busy, paused or failing, so it's unknown whether the student
@@ -93,16 +102,17 @@ def get_photo(sid: str) -> tuple[bytes, str] | None:
         c1c_slots.release()
     if photo is None:
         return None
-    cache_store.set(cache_key_photo(sid), photo, timeout=config["C1C_PHOTO_CACHE_LIFE"])
+    with cache_lock:
+        cache_store.set(cache_key_photo(sid), photo, timeout=config["C1C_PHOTO_CACHE_LIFE"])
     return photo
 
 
 # Input: sid, a student's ID number.
-# Output: (photo bytes, C1C's content type), or None if C1C has no photo, or
-# sends an empty photo or something that isn't an image (like an error page).
+# Output: (photo bytes, C1C's content type), or None if C1C has no photo (404).
 # Description: Asks C1C once, and logs its status (or error) and how long it
-# took. After an error or a status other than 200 or 404, pauses C1C and raises
-# TryLater.
+# took. After an error, a status other than 200 or 404, or a 200 that isn't a
+# photo (empty, or an error page from a gateway in front of C1C), pauses C1C and
+# raises TryLater: the student may still have a photo.
 def ask_c1c(sid: str) -> tuple[bytes, str] | None:
     config = current_app.config
     started_at = time.perf_counter()
@@ -129,13 +139,15 @@ def ask_c1c(sid: str) -> tuple[bytes, str] | None:
         return None
     if not response.content:
         c1c_log.warning("c1c_photo empty status=200 ms=%.1f", elapsed_ms)
-        return None
+        pause_c1c()
+        raise TryLater(PAUSE_AFTER_FAILURE)
     # C1C, or a gateway in front of it, can answer 200 with an HTML or JSON error
     # page; don't keep that as the student's photo.
-    content_type = response.headers.get("Content-Type", "")
-    if not content_type.startswith("image/"):
+    content_type = response.headers.get("Content-Type", "").split(";")[0].strip().lower()
+    if content_type not in PHOTO_TYPES:
         c1c_log.warning("c1c_photo not_image type=%s ms=%.1f", content_type or "none", elapsed_ms)
-        return None
+        pause_c1c()
+        raise TryLater(PAUSE_AFTER_FAILURE)
     return response.content, content_type
 
 
