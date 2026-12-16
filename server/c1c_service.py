@@ -18,11 +18,11 @@ from flask import current_app
 
 from server.cache import cache_key_photo, cache_store
 
-# Seconds to wait for C1C: up to 3 to connect, then up to 5 for each wait for
-# data (seating waits 10 for each). A page asks for every photo at once, so a
-# slow C1C mustn't hold the server's threads for long; the roster shows the
-# placeholder instead.
-TIMEOUT = (3, 5)
+# Seconds to wait for C1C: up to 3 to connect, then up to 15 for each wait for
+# data (seating waits 10 for each). C1C usually answers in about 0.3 seconds, but
+# has taken over 10 for a photo. MAX_C1C_CALLS keeps a slow C1C from holding
+# more than half the server's threads.
+TIMEOUT = (3, 15)
 
 # At most this many C1C calls run at once, so a slow C1C can't take all of
 # gunicorn's threads (GUNICORN_THREADS in the Dockerfile, 8): keep it below that.
@@ -30,10 +30,20 @@ TIMEOUT = (3, 5)
 MAX_C1C_CALLS = 4
 c1c_slots = threading.BoundedSemaphore(MAX_C1C_CALLS)
 
-# After C1C fails, photos skip it for this many seconds and show the placeholder.
+# After this many C1C failures in a row, photos skip C1C for PAUSE_AFTER_FAILURE
+# seconds and show the placeholder. One slow or odd reply doesn't pause it for
+# everyone; when C1C is down, the calls already running reach this at once.
+FAILURES_BEFORE_PAUSE = 3
 PAUSE_AFTER_FAILURE = 60
+# Seconds a photo whose C1C call failed, without pausing C1C, should wait
+# before asking again.
+RETRY_AFTER_FAILURE = 15
 # The time.monotonic() at which C1C may be asked again.
 c1c_paused_until = 0.0
+# C1C failures since its last good answer (a photo, or 404), and the lock that
+# keeps the count right when several threads fail at once.
+c1c_failures = 0
+c1c_failures_lock = threading.Lock()
 
 # Seconds a photo waits for a free C1C slot. A page asks for all its photos at
 # once, and a C1C call takes about 0.3 seconds, so a short wait lets most of them
@@ -123,10 +133,11 @@ def get_photo(sid: str) -> tuple[bytes, str] | None:
 # Input: sid, a student's ID number.
 # Output: (photo bytes, its type, from photo_type), or None if C1C has no photo (404).
 # Description: Asks C1C once, and logs its status (or error) and how long it
-# took. After an error, a status other than 200 or 404, or a 200 that isn't a
-# photo (like an error page from a gateway in front of C1C), pauses C1C and
-# raises TryLater: the student may still have a photo. An empty 200 raises
-# TryLater without pausing, since it may be about this student alone.
+# took. An error, a status other than 200 or 404, or a 200 that isn't a photo
+# (like an error page from a gateway in front of C1C) is a failure (c1c_failed):
+# it raises TryLater, since the student may still have a photo, and enough in a
+# row pause C1C. An empty 200 raises TryLater without counting, since it may be
+# about this student alone. A photo or a 404 ends a run of failures.
 def ask_c1c(sid: str) -> tuple[bytes, str] | None:
     config = current_app.config
     started_at = time.perf_counter()
@@ -140,28 +151,27 @@ def ask_c1c(sid: str) -> tuple[bytes, str] | None:
         elapsed_ms = (time.perf_counter() - started_at) * 1000
         # Only the error's type (like ReadTimeout): its message has the URL, which has the SID.
         c1c_log.warning("c1c_photo error=%s ms=%.1f", type(error).__name__, elapsed_ms)
-        pause_c1c()
-        raise TryLater(PAUSE_AFTER_FAILURE)
+        raise c1c_failed()
     elapsed_ms = (time.perf_counter() - started_at) * 1000
     # 200 is a photo and 404 (we expect) a student without one; others need a look.
     level = logging.INFO if response.status_code in (200, 404) else logging.WARNING
     c1c_log.log(level, "c1c_photo status=%d ms=%.1f", response.status_code, elapsed_ms)
     if response.status_code not in (200, 404):
-        pause_c1c()
-        raise TryLater(PAUSE_AFTER_FAILURE)
+        raise c1c_failed()
     if response.status_code != 200:
+        c1c_answered()
         return None
     if not response.content:
         c1c_log.warning("c1c_photo empty status=200 ms=%.1f", elapsed_ms)
-        raise TryLater(PAUSE_AFTER_FAILURE)
+        raise TryLater(RETRY_AFTER_FAILURE)
     # C1C, or a gateway in front of it, can answer 200 with an HTML or JSON error
     # page; don't keep that as the student's photo.
     content_type = photo_type(response.content)
     if content_type is None:
         sent_type = response.headers.get("Content-Type", "").split(";")[0].strip()
         c1c_log.warning("c1c_photo not_image type=%s ms=%.1f", sent_type or "none", elapsed_ms)
-        pause_c1c()
-        raise TryLater(PAUSE_AFTER_FAILURE)
+        raise c1c_failed()
+    c1c_answered()
     return response.content, content_type
 
 
@@ -176,13 +186,27 @@ def photo_type(photo: bytes) -> str | None:
     return None
 
 
-# Input/Output: none; sets c1c_paused_until.
-# Description: Called when C1C fails or answers with an error status. Photos
+# Output: the TryLater for the photo whose C1C call failed.
+# Description: Counts a C1C failure. At FAILURES_BEFORE_PAUSE in a row, photos
 # skip C1C for the next PAUSE_AFTER_FAILURE seconds, then C1C is tried again.
-def pause_c1c():
-    global c1c_paused_until
-    c1c_paused_until = time.monotonic() + PAUSE_AFTER_FAILURE
+def c1c_failed() -> TryLater:
+    global c1c_failures, c1c_paused_until
+    with c1c_failures_lock:
+        c1c_failures += 1
+        if c1c_failures < FAILURES_BEFORE_PAUSE:
+            return TryLater(RETRY_AFTER_FAILURE)
+        c1c_failures = 0
+        c1c_paused_until = time.monotonic() + PAUSE_AFTER_FAILURE
     c1c_log.warning("c1c_paused seconds=%d", PAUSE_AFTER_FAILURE)
+    return TryLater(PAUSE_AFTER_FAILURE)
+
+
+# Input/Output: none.
+# Description: C1C gave a good answer (a photo, or 404), so a run of failures is over.
+def c1c_answered():
+    global c1c_failures
+    with c1c_failures_lock:
+        c1c_failures = 0
 
 
 # Input: sid, a student's ID number.

@@ -21,6 +21,7 @@ class RosterPhotoTests(CourseTestCase):
     def setUp(self):
         super().setUp()
         c1c_service.c1c_paused_until = 0.0
+        c1c_service.c1c_failures = 0
         db.session.get(User, self.known_id).sid = "3030000000"
         db.session.commit()
 
@@ -100,7 +101,7 @@ class RosterPhotoTests(CourseTestCase):
         self.assertEqual((response.status_code, response.mimetype, response.data),
                          (200, "image/jpeg", JPEG))
         request.assert_called_once_with(
-            "https://c1c.test/c1c-api/v1/photo/3030000000", auth=("user", "password"), timeout=(3, 5))
+            "https://c1c.test/c1c-api/v1/photo/3030000000", auth=("user", "password"), timeout=(3, 15))
 
     def test_c1c_is_not_asked_without_a_username_or_password(self):
         for missing_setting in ("C1C_API_USERNAME", "C1C_API_PASSWORD"):
@@ -124,6 +125,7 @@ class RosterPhotoTests(CourseTestCase):
             for _ in range(c1c_service.MAX_C1C_CALLS):
                 c1c_service.c1c_slots.release()
 
+    @patch("server.c1c_service.FAILURES_BEFORE_PAUSE", 1)
     def test_c1c_is_skipped_for_a_minute_after_it_fails(self):
         self.use_real_c1c()
         with patch("server.c1c_service.requests.get") as request, \
@@ -143,6 +145,7 @@ class RosterPhotoTests(CourseTestCase):
             self.assertEqual(self.get(PHOTO_URL.format(self.known_id)).data, JPEG)
         self.assertEqual(request.call_count, 2)
 
+    @patch("server.c1c_service.FAILURES_BEFORE_PAUSE", 1)
     def test_c1c_errors_and_timeouts_ask_for_the_photo_again_after_the_pause(self):
         self.use_real_c1c()
         with patch("server.c1c_service.requests.get") as request:
@@ -151,6 +154,38 @@ class RosterPhotoTests(CourseTestCase):
             c1c_service.c1c_paused_until = 0.0  # end the 500's pause, so the timeout reaches C1C
             request.side_effect = requests.Timeout()
             self.assertTryLater(self.get(PHOTO_URL.format(self.known_id)), 60)
+
+    def test_c1c_is_paused_only_after_several_failures_in_a_row(self):
+        self.use_real_c1c()
+        with patch("server.c1c_service.requests.get") as request:
+            request.side_effect = requests.ReadTimeout()
+            for _ in range(c1c_service.FAILURES_BEFORE_PAUSE - 1):
+                self.assertTryLater(self.get(PHOTO_URL.format(self.known_id)), c1c_service.RETRY_AFTER_FAILURE)
+            self.assertEqual(c1c_service.c1c_paused_until, 0.0)
+            self.assertTryLater(self.get(PHOTO_URL.format(self.known_id)), 60)
+            self.assertGreater(c1c_service.c1c_paused_until, 0.0)
+            self.assertTryLater(self.get(PHOTO_URL.format(self.known_id)), 60)  # paused: C1C isn't asked
+        self.assertEqual(request.call_count, c1c_service.FAILURES_BEFORE_PAUSE)
+
+    def test_a_good_answer_from_c1c_ends_a_run_of_failures(self):
+        self.use_real_c1c()
+        for good_status in (200, 404):
+            with self.subTest(good_status):
+                cache_store.clear()
+                c1c_service.c1c_failures = 0
+                with patch("server.c1c_service.requests.get") as request:
+                    request.return_value.status_code = 500
+                    for _ in range(c1c_service.FAILURES_BEFORE_PAUSE - 1):
+                        self.get(PHOTO_URL.format(self.known_id))
+                    request.return_value.status_code = good_status
+                    request.return_value.content = JPEG
+                    self.get(PHOTO_URL.format(self.known_id))
+                    cache_store.clear()
+                    request.return_value.status_code = 500
+                    for _ in range(c1c_service.FAILURES_BEFORE_PAUSE - 1):
+                        self.assertTryLater(self.get(PHOTO_URL.format(self.known_id)),
+                                            c1c_service.RETRY_AFTER_FAILURE)
+                self.assertEqual(c1c_service.c1c_paused_until, 0.0)
 
     def test_c1c_is_asked_once_for_a_photo_shown_twice(self):
         self.use_real_c1c()
@@ -198,14 +233,15 @@ class RosterPhotoTests(CourseTestCase):
                 self.assertLogs("sections.c1c", "INFO") as logs:
             request.return_value.status_code = 200
             request.return_value.content = b""
-            self.assertTryLater(self.get(PHOTO_URL.format(self.known_id)), 60)
-            self.assertTryLater(self.get(PHOTO_URL.format(self.known_id)), 60)
+            for _ in range(c1c_service.FAILURES_BEFORE_PAUSE):
+                self.assertTryLater(self.get(PHOTO_URL.format(self.known_id)), c1c_service.RETRY_AFTER_FAILURE)
         # Not paused: it may be about this student alone, so C1C is asked again.
-        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_count, c1c_service.FAILURES_BEFORE_PAUSE)
         self.assertEqual(c1c_service.c1c_paused_until, 0.0)
         self.assertIsNone(cache_store.get(cache_key_photo("3030000000")))
         self.assertIn("c1c_photo empty", logs.output[-1])
 
+    @patch("server.c1c_service.FAILURES_BEFORE_PAUSE", 1)
     def test_a_reply_from_c1c_that_is_not_a_photo_is_a_failure_and_is_not_cached(self):
         # An SVG can hold a script, so it isn't sent on from this site either,
         # even when C1C calls it a JPEG.
@@ -322,6 +358,7 @@ class RosterPhotoTests(CourseTestCase):
             with self.assertNoLogs("sections.c1c"):
                 self.get(PHOTO_URL.format(self.known_id))
 
+    @patch("server.c1c_service.FAILURES_BEFORE_PAUSE", 1)
     def test_c1c_problems_are_logged_as_warnings_without_the_sid(self):
         self.use_real_c1c()
         with patch("server.c1c_service.requests.get") as request, \

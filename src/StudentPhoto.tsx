@@ -12,8 +12,9 @@ type Props = {
 const PLACEHOLDER = "/photo-placeholder.png";
 
 // Seconds before each retry of a photo that failed to load. Together they last
-// longer than the server's pause after C1C fails (PAUSE_AFTER_FAILURE, 60
-// seconds), so photos fill in once it ends. After the last, the placeholder stays.
+// longer than the server's pause after C1C fails a few times in a row
+// (PAUSE_AFTER_FAILURE, 60 seconds), so photos fill in once it ends. After the
+// last, the placeholder stays.
 const RETRY_DELAYS = [5, 15, 45, 90];
 
 // Input: studentID, whose Cal 1 Card photo to show, and its size in pixels.
