@@ -58,7 +58,7 @@ class SectionSettingsTests(CourseTestCase):
         with patch("server.state.canvas_service.get_course_staff", return_value={"1": True}):
             response = self.api("update_section_staff", section_id=section_id, staff_id=str(self.known_id)).get_json()
         # A student, not staff, even asking Canvas.
-        self.assertEqual(response["message"], "known@test isn't on staff in this course.")
+        self.assertEqual(response["message"], "That person isn't on staff in this course.")
         response = self.api("update_section_staff", section_id=section_id, staff_id="").get_json()
         self.assertIsNone(response["data"]["staff"])
 
@@ -102,7 +102,31 @@ class SectionSettingsTests(CourseTestCase):
             with patch("server.state.canvas_service.get_course_staff", return_value={"1": True}):
                 response = self.api("update_section_staff", section_id=str(self.section_id),
                                     staff_id=str(User.query.filter_by(email=email).one().id)).get_json()
-            self.assertEqual(response["message"], f"{email} isn't on staff in this course.")
+            self.assertEqual(response["message"], "That person isn't on staff in this course.")
+
+    def test_assigning_someone_from_another_course_does_not_show_their_email(self):
+        self.make_staff_admin()
+        people = [
+            # Signed in, on staff in another course only.
+            User(email="data8-ta@test", name="DATA 8 TA", canvas_id="13", canvas_courses={
+                str(DATA8): canvas_course("DATA 8", staff=True)}),
+            # Imported into another course from a spreadsheet; hasn't signed in.
+            User(email="data8-imported@test", name="DATA 8 Imported"),
+        ]
+        people[1].set_role(str(DATA8), is_staff=True)
+        db.session.add_all(people)
+        db.session.commit()
+        self.authorize()
+        for person in people:
+            with self.subTest(email=person.email), \
+                    patch("server.state.canvas_service.get_course_staff", return_value={"1": True}):
+                response = self.api("update_section_staff", section_id=str(self.section_id),
+                                    staff_id=str(person.id))
+                self.assertEqual(response.get_json(),
+                                 {"success": False, "message": "That person isn't on staff in this course."})
+                self.assertNotIn(person.email, response.get_data(as_text=True))
+        db.session.remove()
+        self.assertIsNotNone(db.session.get(Section, self.section_id).staff)  # still staff@test
 
     def test_section_times_must_be_valid_and_end_after_they_start(self):
         self.make_staff_admin()
@@ -214,7 +238,7 @@ class StaffPickerCanvasTests(CourseTestCase):
         with self.canvas_staff({"1": True}):
             self.assertEqual(self.staff_emails(), ["staff@test"])
             body = self.assign_returning()
-        self.assertEqual(body, {"success": False, "message": "returning@test isn't on staff in this course."})
+        self.assertEqual(body, {"success": False, "message": "That person isn't on staff in this course."})
 
     def test_canvas_is_not_asked_to_assign_people_saved_roles_show(self):
         other = User(email="other@test", name="Other")
