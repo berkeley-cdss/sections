@@ -132,6 +132,23 @@ Python runs one thread at a time per worker, so an instance's throughput is set 
 
 `scripts/load-test.py` checks this against a deployment. It acts as a course's students through the API, using a course admin's API key: it loads pages, and with `--enroll` it joins and leaves sections, as students do when self-enrollment opens. With `--enroll`, a student only joins a type of section they aren't in, and leaves it again if they got in, so enrollments end as they started (it lists anyone it couldn't take back out). They change while it runs, though, so don't use `--enroll` on a course students are using. See the script's help (`--help`) for its options.
 
+### Load Balancer
+
+Production is reached at `sections.berkeley.edu` through the `cdss-web-apps` external Application Load Balancer in `production-cdss-web-apps`, shared with oh (`oh.berkeley.edu`) and seating (`seating.berkeley.edu`). Its URL map sends each host to the service's serverless network endpoint group (`sections-neg`). The workflow's `--ingress=internal-and-cloud-load-balancing` lets only the load balancer reach the service, so the `run.app` URL returns 404 from the internet.
+
+The load balancer adds `<client address>, <load balancer address>` to `X-Forwarded-For`, so the workflow sets `TRUSTED_PROXY_HOPS=1`: the failed API key limit (see [API](api.md)) counts attempts against the entry before the load balancer's. The two settings go together:
+
+- With ingress open, someone calling the `run.app` URL with a made-up `X-Forwarded-For` would be counted under that made-up address, and could send a new one with each guess.
+- With `TRUSTED_PROXY_HOPS=0` behind the load balancer, every request would be counted under the load balancer's address, so 10 bad attempts from anyone would lock out every API key user for 15 minutes.
+
+To check the setting, send a request with a bad key and a made-up address from a machine whose public address you know:
+
+```
+curl -X POST -H "Authorization: Bearer sections_bad" -H "X-Forwarded-For: 1.2.3.4" https://sections.berkeley.edu/offerings/<canvas course id>/api/sudo/refresh_state
+```
+
+The `sections.api_keys` log line `refused POST ... from <address>` should show your address, not `1.2.3.4` or a Google one. If it doesn't, log `X-Forwarded-For` for a moment and set `TRUSTED_PROXY_HOPS` to the number of entries after your address. Staging and PR previews are reached directly, so they keep the default, 0.
+
 ### Outbound Network
 
 Roster photos come from the Cal 1 Card API (C1C), which only answers allowlisted addresses. Cloud Run's outbound requests normally leave from addresses Google picks, so production sends all of them through a Cloud NAT with one fixed address, which C1C allowlists. The workflow's `--network`, `--subnet` and `--vpc-egress=all-traffic` flags do that (Direct VPC egress). Every outbound request goes that way, including Canvas and Cloud SQL, which work the same through it.
