@@ -70,7 +70,7 @@ const TABS: Array<SettingsTab> = [
         dbKey: "can_tutors_reassign_lab",
       },
       {
-        label: "Should students removed from a lab section by staff wait before joining labs on their own? (How long is on the General tab.) Staff can still add them. Turning this off lets students who are waiting join right away.",
+        label: "Should students removed from a lab section by staff wait before joining labs on their own? (How long is on the General tab.) Staff can still add them, which ends their wait. Turning this off lets students who are waiting join right away.",
         configKey: "blockRejoinLab",
         dbKey: "block_rejoin_lab",
       },
@@ -101,7 +101,7 @@ const TABS: Array<SettingsTab> = [
         dbKey: "can_tutors_reassign_disc",
       },
       {
-        label: "Should students removed from a discussion section by staff wait before joining discussions on their own? (How long is on the General tab.) Staff can still add them. Turning this off lets students who are waiting join right away.",
+        label: "Should students removed from a discussion section by staff wait before joining discussions on their own? (How long is on the General tab.) Staff can still add them, which ends their wait. Turning this off lets students who are waiting join right away.",
         configKey: "blockRejoinDiscussion",
         dbKey: "block_rejoin_disc",
       },
@@ -132,7 +132,7 @@ const TABS: Array<SettingsTab> = [
         dbKey: "can_tutors_reassign_tutoring",
       },
       {
-        label: "Should students removed from a tutoring section by staff wait before joining tutoring sections on their own? (How long is on the General tab.) Staff can still add them. Turning this off lets students who are waiting join right away.",
+        label: "Should students removed from a tutoring section by staff wait before joining tutoring sections on their own? (How long is on the General tab.) Staff can still add them, which ends their wait. Turning this off lets students who are waiting join right away.",
         configKey: "blockRejoinTutoring",
         dbKey: "block_rejoin_tutoring",
       },
@@ -355,7 +355,7 @@ export default function AdminPage(): React.ReactNode {
                 <div id="rejoin-block-hours-help" className="form-text">
                   For the section types where it&rsquo;s turned on (on the Lab, Discussion and Tutoring tabs), a
                   student staff remove from a section can&rsquo;t join one of that type themselves for this long.
-                  Staff can still add them. A change of hours applies only to students removed after it; to let
+                  Staff can still add them, which ends their wait. A change of hours applies only to students removed after it; to let
                   students who are waiting join right away, turn the setting off for that type.
                 </div>
               </div>

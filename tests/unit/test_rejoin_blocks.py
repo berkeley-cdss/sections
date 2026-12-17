@@ -75,6 +75,15 @@ class RejoinBlockTests(CourseTestCase):
         self.assertTrue(body["success"], body)
         self.assertIn(self.other_lab_id, [s.id for s in db.session.get(User, self.known_id).sections])
 
+    def test_a_staff_add_ends_that_types_block(self):
+        # e.g. a TA removed the wrong student and put them back
+        self.settings(block_rejoin_lab=True, block_rejoin_tutoring=True)
+        self.remove_from_lab()
+        self.api("remove_students_from_tutoring", students="known@test")
+        self.add_students("known@test")
+        self.assertTrue(self.join_as_known(self.other_lab_id)["success"])
+        self.assertEqual([b.section_type for b in RejoinBlock.query.all()], ["Tutoring"])
+
     def test_ends_after_the_hours_set_when_removed(self):
         self.settings(block_rejoin_lab=True, rejoin_block_hours=2)
         now = time.time()

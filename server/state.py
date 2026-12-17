@@ -1263,6 +1263,10 @@ def create_state_client(app: flask.Flask):
                 if not student.is_member_of(get_course()):
                     student.set_role(get_course(), is_staff=False)
             add_student_helper(student, section)
+            # Staff put them back, as after removing the wrong student: they
+            # may switch sections of this type on their own again.
+            RejoinBlock.query.filter_by(course=get_course(), user_id=student.id,
+                                        section_type=section.name).delete()
         db.session.commit()
         return fetch_section(section_id=section_id)
 
