@@ -81,6 +81,12 @@ export type CourseConfig = {
   canStudentsChangeTutoring: boolean;
   canTutorsChangeTutoring: boolean;
   canTutorsReassignTutoring: boolean;
+  // Whether students staff remove from a section of the type can't join one
+  // on their own for rejoinBlockHours.
+  blockRejoinLab: boolean;
+  blockRejoinDiscussion: boolean;
+  blockRejoinTutoring: boolean;
+  rejoinBlockHours: number;
   message: string;
   // The course staff page linked in the nav bar, or null for no link.
   staffUrl: string | null;

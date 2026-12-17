@@ -28,7 +28,11 @@ import SyncBcoursesModal from "./SyncBcoursesModal";
 import MergeStudentsModal from "./MergeStudentsModal";
 import MessageContext from "./MessageContext";
 
-type ConfigKey = Exclude<keyof CourseConfig, "message" | "staffUrl">;
+type ConfigKey = Exclude<keyof CourseConfig, "message" | "staffUrl" | "rejoinBlockHours">;
+
+// The longest an admin may keep removed students out, in hours: a 16-week
+// semester. MAX_REJOIN_BLOCK_HOURS in server/state.py too.
+const MAX_REJOIN_BLOCK_HOURS = 16 * 7 * 24;
 
 type SettingsTab = {
   eventKey: string;
@@ -65,6 +69,11 @@ const TABS: Array<SettingsTab> = [
         configKey: "canTutorsReassignLab",
         dbKey: "can_tutors_reassign_lab",
       },
+      {
+        label: "Should students removed from a lab section by staff wait before joining labs on their own? (How long is on the General tab.) Staff can still add them.",
+        configKey: "blockRejoinLab",
+        dbKey: "block_rejoin_lab",
+      },
     ],
   },
   {
@@ -90,6 +99,11 @@ const TABS: Array<SettingsTab> = [
         label: "Should tutors be able to remove other tutors from their discussion sections?",
         configKey: "canTutorsReassignDiscussion",
         dbKey: "can_tutors_reassign_disc",
+      },
+      {
+        label: "Should students removed from a discussion section by staff wait before joining discussions on their own? (How long is on the General tab.) Staff can still add them.",
+        configKey: "blockRejoinDiscussion",
+        dbKey: "block_rejoin_disc",
       },
     ],
   },
@@ -117,6 +131,11 @@ const TABS: Array<SettingsTab> = [
         configKey: "canTutorsReassignTutoring",
         dbKey: "can_tutors_reassign_tutoring",
       },
+      {
+        label: "Should students removed from a tutoring section by staff wait before joining tutoring sections on their own? (How long is on the General tab.) Staff can still add them.",
+        configKey: "blockRejoinTutoring",
+        dbKey: "block_rejoin_tutoring",
+      },
     ],
   },
 ];
@@ -143,6 +162,7 @@ export default function AdminPage(): React.ReactNode {
   const [message, setMessage] = useState(config.message);
   const [staffUrl, setStaffUrl] = useState(config.staffUrl ?? "");
   const [savingStaffUrl, setSavingStaffUrl] = useState(false);
+  const [rejoinBlockHours, setRejoinBlockHours] = useState(String(config.rejoinBlockHours));
   const [staffUrlStatus, setStaffUrlStatus] = useState<{ text: string; variant: "success" | "danger" } | null>(
     null
   );
@@ -311,6 +331,32 @@ export default function AdminPage(): React.ReactNode {
                     {staffUrlStatus.text}
                   </Alert>
                 ) : null}
+              </div>
+              <div className="mb-3">
+                <label htmlFor="rejoin-block-hours">Hours students removed by staff wait to join again:</label>
+                <InputGroup>
+                  <FormControl
+                    id="rejoin-block-hours"
+                    type="number"
+                    min={1}
+                    max={MAX_REJOIN_BLOCK_HOURS}
+                    step={1}
+                    aria-describedby="rejoin-block-hours-help"
+                    value={rejoinBlockHours}
+                    onChange={(e) => setRejoinBlockHours(e.target.value)}
+                  />
+                  <Button
+                    variant="outline-secondary"
+                    onClick={() => updateConfig({ rejoin_block_hours: Number(rejoinBlockHours) })}
+                  >
+                    Save
+                  </Button>
+                </InputGroup>
+                <div id="rejoin-block-hours-help" className="form-text">
+                  For the section types where it&rsquo;s turned on (on the Lab, Discussion and Tutoring tabs), a
+                  student staff remove from a section can&rsquo;t join one of that type themselves for this long.
+                  Staff can still add them. A change applies to students removed after it.
+                </div>
               </div>
             </Tab>
             <Tab eventKey="roster" title="Roster Management">
