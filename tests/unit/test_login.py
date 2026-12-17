@@ -23,11 +23,14 @@ class LoginTests(CourseTestCase):
                 courses = {str(CS61A): canvas_course("CS 61A", staff=is_staff, student=not is_staff)}
                 with patch("server.login.canvas_service.get_profile",
                            return_value={"primary_email": "staff@test", "short_name": "Staff"}), \
-                     patch("server.login.canvas_service.get_user_courses", return_value=courses):
+                     patch("server.login.canvas_service.get_user_courses", return_value=courses), \
+                     patch("server.login.canvas_service.revoke_token") as revoke:
                     complete_login({
                         "user": {"id": 1}, "access_token": "access",
                         "refresh_token": "must-not-be-stored", "expires_in": 3600,
                     })
+                # Only a token it keeps stays valid at Canvas.
+                self.assertEqual(revoke.call_args_list, [] if is_staff else [call("access")])
                 staff = db.session.get(User, self.staff_id)
                 # The cookie holds a handle, never the token.
                 self.assertNotIn("access", [value for value in session.values() if isinstance(value, str)])
@@ -51,7 +54,8 @@ class LoginTests(CourseTestCase):
             session["after_login"] = "/offerings/1/"
             with patch("server.login.canvas_service.get_profile",
                        return_value={"primary_email": "staff@test", "short_name": "Staff"}), \
-                 patch("server.login.canvas_service.get_user_courses", return_value={}):
+                 patch("server.login.canvas_service.get_user_courses", return_value={}), \
+                 patch("server.login.canvas_service.revoke_token"):
                 complete_login({"user": {"id": 1}, "access_token": "access"})
             self.assertNotIn("left_from_before", session)
             self.assertEqual(session["_user_id"], self.staff.get_id())
@@ -106,6 +110,7 @@ class LoginTests(CourseTestCase):
             with patch("server.login.canvas_service.get_profile",
                        return_value={"primary_email": "staff@test", "short_name": "Other"}), \
                  patch("server.login.canvas_service.get_user_courses", return_value={}), \
+                 patch("server.login.canvas_service.revoke_token"), \
                  self.assertRaises(Exception) as raised:
                 complete_login({"user": {"id": 99}, "access_token": "access"})
             self.assertEqual(getattr(raised.exception, "code", None), 403)
