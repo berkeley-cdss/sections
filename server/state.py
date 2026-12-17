@@ -227,6 +227,27 @@ def find_on_roster(roster: list[dict], email: str) -> dict | None:
 NAMES_SHOWN = 10
 
 
+# The namespace of join_section's advisory locks, one per student (the first of
+# pg_advisory_xact_lock's two keys, which don't overlap the migrations' one key).
+JOIN_LOCK_NAMESPACE = 72450
+
+
+def lock_joins_by(student: User):
+    """Make ``student``'s joins take turns: until the commit, any other join by
+    them waits here. Then read their sections again, with any join that was
+    committed while this one waited.
+
+    An advisory lock, not a lock on their users row, so nothing else waits for
+    it, and it can't deadlock with requests that add them to sections or update
+    their row (Add Students, imports, a bCourses sync, signing in). Only on
+    Postgres: SQLite lets one transaction write at a time anyway."""
+    if db.session.get_bind().dialect.name == "postgresql":
+        db.session.execute(db.text("SELECT pg_advisory_xact_lock(:namespace, :student_id)"),
+                           {"namespace": JOIN_LOCK_NAMESPACE, "student_id": student.id})
+    # Sections are loaded with the user (lazy="joined"), maybe before the lock.
+    db.session.expire(student, ["sections"])
+
+
 def add_student_helper(student: User, target_section: Section):
     # Only the target's offering matters; the person may be in other offerings too.
     sections = student.sections_in(target_section.course)
@@ -622,6 +643,13 @@ def create_state_client(app: flask.Flask):
         ).first():
             return refresh_state()
 
+        # One student's joins take turns: otherwise two for different sections of
+        # one type (two labs) could each find no section of that type to leave,
+        # and both get in. Taken before the section's lock, and nothing else takes
+        # it, so it can't deadlock.
+        student: User = current_user._get_current_object()
+        lock_joins_by(student)
+
         # Locks the section's row until the commit below, so students joining it
         # at the same moment take turns, and each counts the others who got in
         # first: otherwise two could both see the last seat free.
@@ -630,6 +658,11 @@ def create_state_client(app: flask.Flask):
         ).with_for_update(of=Section).populate_existing().one()
         # populate_existing: if the section was already loaded, its capacity is
         # re-read as of the lock, e.g. after an admin lowered it meanwhile.
+
+        # Checked again: staff may have added them to it while this waited for
+        # the section's lock. Leaving and rejoining it would add their row twice.
+        if target_section in student.sections:
+            return refresh_state()
 
         config = get_config()
         # Each type's settings, and what to call one and several of its sections.
@@ -642,14 +675,14 @@ def create_state_client(app: flask.Flask):
         }
         can_join, can_change, one, several = rules.get(target_section.name, (True, True, "section", "sections"))
         # Whether they'd be leaving a section of the same type for this one.
-        changing = any(section.name == target_section.name for section in current_user.sections_in(get_course()))
+        changing = any(section.name == target_section.name for section in student.sections_in(get_course()))
         if changing and not (can_join and can_change):
             raise Failure(f"Students can't change their enrolled {one}.")
         if not can_join:
             raise Failure(f"Students can't add themselves to {several}.")
         # Staff may join a section, as when trying the app; only students are kept out.
-        blocked_until = None if current_user.is_staff else \
-            rejoin_blocked_until(current_user, target_section.name, config)
+        blocked_until = None if student.is_staff else \
+            rejoin_blocked_until(student, target_section.name, config)
         if blocked_until is not None:
             raise Failure(f"Course staff removed you from a {one}, so you can't join {several} yourself "
                           f"until {berkeley_time(blocked_until)}. Ask course staff if you need to join one "
@@ -668,7 +701,7 @@ def create_state_client(app: flask.Flask):
             check_enrollment_code(target_section, enrollment_code)
         # remove them from *all* old_sections for now
 
-        add_student_helper(current_user, target_section)
+        add_student_helper(student, target_section)
         db.session.commit()
 
         return refresh_state()
