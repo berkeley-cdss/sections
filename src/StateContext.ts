@@ -31,6 +31,7 @@ export default React.createContext<
   currentUser: null,
   serviceAccountEmail: null,
   termStart: null,
+  rejoinBlockedUntil: {},
   sections: [],
   taughtSections: [],
   enrolledSections: [],

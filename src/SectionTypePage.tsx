@@ -1,5 +1,6 @@
 import { useContext, useState } from "react";
 import * as React from "react";
+import Alert from "react-bootstrap/Alert";
 import Button from "react-bootstrap/Button";
 import Col from "react-bootstrap/Col";
 import Container from "react-bootstrap/Container";
@@ -10,6 +11,7 @@ import EnrolledSectionCard from "./EnrolledSectionCard";
 import Hero from "./Hero";
 import ToggleSwitch from "./ToggleSwitch";
 
+import { berkeleyTime, rejoinBlockedUntil } from "./models";
 import type { Section, Time } from "./models";
 
 import nullThrows from "./nullThrows";
@@ -87,6 +89,7 @@ export default function SectionTypePage({ sectionName, noun }: Props): React.Rea
   );
 
   const toggleUseLocalDefault = getUseLocalCookieValue();
+  const blockedUntil = state.currentUser?.isStaff ? null : rejoinBlockedUntil(state, sectionName);
 
   function updateTimePreferences(useLocalTime: boolean) {
     setUseLocalCookieValue(useLocalTime);
@@ -138,6 +141,12 @@ export default function SectionTypePage({ sectionName, noun }: Props): React.Rea
               : state.enrolledSections
                   .filter((section) => section.name === sectionName)
                   .map((section) => <EnrolledSectionCard key={section.id} section={section} />)}
+          {blockedUntil != null ? (
+            <Alert variant="warning" className="mt-3 mb-0">
+              Course staff removed you from a {noun} section, so you can&rsquo;t join {noun} sections yourself
+              until {berkeleyTime(blockedUntil)}. Ask course staff if you need to join one before then.
+            </Alert>
+          ) : null}
         </Container>
       </Hero>
       <Container>

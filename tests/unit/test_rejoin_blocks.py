@@ -55,6 +55,20 @@ class RejoinBlockTests(CourseTestCase):
         self.assertIn("Course staff removed you from a lab", body["message"])
         self.assertIn("until", body["message"])
 
+    def test_the_student_is_told_up_front(self):
+        self.settings(block_rejoin_lab=True)
+        now = time.time()
+        with patch("server.state.time.time", return_value=now):
+            self.remove_from_lab()
+        self.assertEqual(self.api("refresh_state").get_json()["data"]["rejoinBlockedUntil"], {})  # staff
+        self.sign_in(db.session.get(User, self.known_id))
+        state = self.api("refresh_state").get_json()["data"]
+        self.assertEqual(state["rejoinBlockedUntil"], {"Lab": int(now) + 48 * 3600})
+        self.sign_in(db.session.get(User, self.staff_id))
+        self.settings(block_rejoin_lab=False)
+        self.sign_in(db.session.get(User, self.known_id))
+        self.assertEqual(self.api("refresh_state").get_json()["data"]["rejoinBlockedUntil"], {})
+
     def test_other_types_stay_open(self):
         self.settings(block_rejoin_lab=True, block_rejoin_tutoring=True)
         self.remove_from_lab()

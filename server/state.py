@@ -287,6 +287,18 @@ def rejoin_blocked_until(student: User, section_type: str, config: CourseConfig)
     ).scalar()
 
 
+def rejoin_blocks(student: User, config: CourseConfig) -> dict[str, int]:
+    """Each section type ``student`` can't join on their own now, with when
+    they may again (rejoin_blocked_until for every type at once)."""
+    rows = db.session.query(RejoinBlock.section_type, func.max(RejoinBlock.until)).filter(
+        RejoinBlock.course == get_course(),
+        RejoinBlock.user_id == student.id,
+        RejoinBlock.until > int(time.time()),
+    ).group_by(RejoinBlock.section_type).all()
+    return {section_type: until for section_type, until in rows
+            if section_type in REJOIN_BLOCK_SETTINGS and getattr(config, REJOIN_BLOCK_SETTINGS[section_type])}
+
+
 def berkeley_time(seconds: int) -> str:
     """e.g. "Fri, Dec 18 at 3:05 PM", in Berkeley."""
     dt = datetime.fromtimestamp(seconds, tz=ZoneInfo("America/Los_Angeles"))
@@ -491,6 +503,8 @@ def create_state_client(app: flask.Flask):
             # Signed out, only what the sign-in page shows.
             "config": {"message": config.message if config else ""},
             "serviceAccountEmail": None,
+            # Section type: when the student may join it on their own again.
+            "rejoinBlockedUntil": {},
             "custom": None,
         }
 
@@ -500,6 +514,8 @@ def create_state_client(app: flask.Flask):
                 db.session.add(config)
                 db.session.commit()
             out["config"] = config.json
+            if not current_user.is_staff:
+                out["rejoinBlockedUntil"] = rejoin_blocks(current_user, config)
             out["serviceAccountEmail"] = current_app.config.get("GOOGLE_SERVICE_ACCOUNT_EMAIL")
 
             course = get_course()
