@@ -632,7 +632,8 @@ def create_state_client(app: flask.Flask):
         # staff adding them to the section locked below would otherwise deadlock
         # with this join.
         student: User = User.query.filter_by(id=current_user.id).with_for_update(of=User, key_share=True).one()
-        # Their sections as of the lock, with any join that committed meanwhile.
+        # Their sections are read again after the locks, with any change committed
+        # while this waited for them.
         db.session.expire(student, ["sections"])
 
         # Locks the section's row until the commit below, so students joining it
@@ -643,6 +644,11 @@ def create_state_client(app: flask.Flask):
         ).with_for_update(of=Section).populate_existing().one()
         # populate_existing: if the section was already loaded, its capacity is
         # re-read as of the lock, e.g. after an admin lowered it meanwhile.
+
+        # Checked again: staff may have added them to it while this waited for
+        # the section's lock. Leaving and rejoining it would add their row twice.
+        if target_section in student.sections:
+            return refresh_state()
 
         config = get_config()
         # Each type's settings, and what to call one and several of its sections.

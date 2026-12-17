@@ -14,6 +14,8 @@ import unittest
 from contextlib import ExitStack
 from unittest.mock import patch
 
+from flask_login import current_user
+
 from server import state
 from server.models import CourseConfig, Section, User, db
 from tests.unit.support import CS61A, CourseTestCase, canvas_course, lab
@@ -54,10 +56,11 @@ class ConcurrentJoinTests(CourseTestCase):
             db.session.commit()
         super().tearDown()
 
-    def at_once(self, requests, slow=()):
+    def at_once(self, requests, slow=(), delays=None):
         """Post each (user ID, API method, arguments) at the same moment; their
         responses. Each (module, name) in ``slow`` is patched to pause after it
-        runs, between a request's capacity check and its commit."""
+        runs, between a request's capacity check and its commit. ``delays``, if
+        given, holds each request back that many seconds first."""
         clients = []
         for user_id, _, _ in requests:
             client = self.app.test_client()
@@ -72,6 +75,8 @@ class ConcurrentJoinTests(CourseTestCase):
         def post(n):
             _, method, args = requests[n]
             start.wait()
+            if delays:
+                time.sleep(delays[n])
             responses[n] = clients[n].post(f"/offerings/{CS61A}/api/{method}", json=args).get_json()
 
         def pausing(original):
@@ -124,6 +129,33 @@ class ConcurrentJoinTests(CourseTestCase):
         db.session.remove()
         labs = db.session.get(User, student_id).sections_in("cs61a")
         self.assertEqual(len(labs), 1, labs)
+
+    def test_staff_adding_a_student_as_they_join_the_section_does_not_deadlock(self):
+        # Adding someone to a section takes FOR KEY SHARE on their users row and
+        # the section's (user_section's foreign keys). Staff add s1 then s2 to the
+        # lab, pausing between them; meanwhile s2 joins it. Staff hold the lab's
+        # KEY SHARE (from s1's row) while s2's join, holding its lock on s2, waits
+        # for the lab. Then staff add s2, which needs KEY SHARE on s2: a FOR
+        # UPDATE lock on s2 would block that, and the two would deadlock.
+        db.session.get(Section, self.section_id).capacity = 30
+        db.session.commit()
+        db.session.remove()
+        s1, s2 = self.student_ids
+        add_student_helper = state.add_student_helper
+
+        def staff_pause_before_s2(student, section):
+            if current_user.id == self.staff_id and student.id == s2:
+                time.sleep(2 * RACE_WINDOW)
+            return add_student_helper(student, section)
+
+        with patch.object(state, "add_student_helper", staff_pause_before_s2):
+            responses = self.at_once(
+                [(self.staff_id, "add_students", {"emails": "s1@test, s2@test", "section_id": str(self.section_id)}),
+                 self.join(s2)],
+                delays=[0, RACE_WINDOW])
+        self.assertEqual([response["success"] for response in responses], [True, True], responses)
+        db.session.remove()
+        self.assertEqual({student.id for student in db.session.get(Section, self.section_id).students}, {s1, s2})
 
     def test_lowering_capacity_while_a_student_joins_keeps_it_within_capacity(self):
         # Two seats, one taken: the admin lowers it to one as the other student joins.
