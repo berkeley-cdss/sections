@@ -218,3 +218,42 @@ class ConcurrentJoinTests(CourseTestCase):
         db.session.remove()
         section = db.session.get(Section, self.section_id)
         self.assertLessEqual(len(section.students), section.capacity)
+
+    def staff_add_s2_as_they_join(self, staff_request):
+        """s2 joins the lab, and pauses before committing, while staff add them
+        to it with ``staff_request`` (API method, arguments): the responses.
+        Staff read s2's sections before the join commits."""
+        db.session.get(Section, self.section_id).capacity = 30
+        db.session.commit()
+        db.session.remove()
+        s2 = self.student_ids[1]
+        responses = self.at_once([self.join(s2), (self.staff_id, *staff_request)],
+                                 slow=[(state, "add_student_helper")], delays=[0, RACE_WINDOW / 2])
+        self.assertEqual([response["success"] for response in responses], [True, True], responses)
+        db.session.remove()
+        self.assertEqual([student.id for student in db.session.get(Section, self.section_id).students], [s2])
+
+    def test_add_students_waits_for_a_join_to_the_section_and_adds_them_once(self):
+        self.staff_add_s2_as_they_join(("add_students", {"emails": "s2@test", "section_id": str(self.section_id)}))
+
+    def test_add_students_saving_a_bcourses_email_does_not_deadlock_with_their_join(self):
+        # Staff give s2's bCourses email, which differs from the one Sections has,
+        # so Add Students saves it: an UPDATE of a unique column, which locks s2's
+        # row. The join, holding the lab, needs FOR KEY SHARE on that row to add
+        # s2, so staff mustn't hold it while waiting for the lab.
+        roster = [{"canvas_id": "102", "email": "s2-bcourses@test", "name": "S2", "sid": None}]
+        with patch.object(state, "current_token", return_value="access"), \
+                patch.object(state.canvas_service, "get_roster", return_value=roster):
+            self.staff_add_s2_as_they_join(
+                ("add_students", {"emails": "s2-bcourses@test", "section_id": str(self.section_id)}))
+        self.assertEqual(db.session.get(User, self.student_ids[1]).email, "s2-bcourses@test")
+
+    def test_enrollment_import_waits_for_a_join_to_the_section_and_adds_them_once(self):
+        self.make_staff_admin()
+        section = db.session.get(Section, self.section_id)
+        section.start_time, _ = state.parse_section_times("M", "10:00a", "11:00a")
+        db.session.commit()
+        sheet = [["Student Email", "Student Name", "Staff Email", "Location", "Day", "Start", "Type"],
+                 ["s2@test", "S2", "staff@test", "Room", "M", "10:00a", "Lab"]]
+        with patch("server.import_sheet.read_spreadsheet", return_value=sheet):
+            self.staff_add_s2_as_they_join(("import_enrollment_from_sheet", {"url": "https://docs.google.com/x"}))

@@ -29,7 +29,8 @@ from server.api_keys import (
 from server.login import sync_offering_role
 from server.course_staff import StaffCheck, can_teach_here
 from server.offering import OFFERING_URL_PREFIX, get_canvas_course_id, get_course, get_course_name, load_offering
-from server.import_sheet import check_capacity, enrolled_count, import_sections_from_url, import_enrollment_from_url, parse_capacity
+from server.import_sheet import (check_capacity, enrolled_count, import_sections_from_url, import_enrollment_from_url,
+                                 lock_sections, parse_capacity)
 
 from server.models import (
     ApiKey,
@@ -251,6 +252,8 @@ def lock_joins_by(student: User):
 def add_student_helper(student: User, target_section: Section):
     # Only the target's offering matters; the person may be in other offerings too.
     sections = student.sections_in(target_section.course)
+    if target_section in sections:
+        return  # already in it; leaving and rejoining it would add their row twice
     if len(set([s.name for s in sections])) != len(sections):
         raise Failure("Student has multiple sections of the same type")
 
@@ -1289,6 +1292,17 @@ def create_state_client(app: flask.Flask):
         emails = [email for email in parse_emails(emails) if email]
         if not emails:
             raise Failure("Enter the email of at least one student to add.")
+        # Ask bCourses first, if anyone isn't in the course here, before the
+        # section is locked below.
+        if any(offering_member(email=email) is None for email in emails):
+            roster = bcourses_roster("look up students who aren't in Sections yet")
+        # Then lock it before writing to anyone's row: saving a bCourses email
+        # (a unique column) locks their row, which a student joining the section
+        # waits for, holding the section's lock, to add theirs.
+        lock_sections([section])
+        # What was read above, such as students' sections, as of the lock: a
+        # student may have just joined the section. Nothing is written yet.
+        db.session.expire_all()
         for email in emails:
             student = offering_member(email=email)
             if student is not None and student.is_staff:
