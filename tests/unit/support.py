@@ -142,7 +142,8 @@ class CourseTestCase(AppTestCase):
         with self.app.test_request_context(), \
              patch("server.login.canvas_service.get_profile",
                    return_value={"primary_email": email, "short_name": "Name", **profile}), \
-             patch("server.login.canvas_service.get_user_courses", return_value=courses or {}):
+             patch("server.login.canvas_service.get_user_courses", return_value=courses or {}), \
+             patch("server.login.canvas_service.revoke_token"):
             complete_login({"user": {"id": canvas_id}, "access_token": "access"})
 
     SECTIONS_HEADER = ["Email", "Name", "Capacity", "Location", "Day", "Start", "End", "Tags",

@@ -1,13 +1,15 @@
 """Signing in with bCourses: matching people, emails, roles and pronouns."""
 
 import time
-from unittest.mock import patch
+from contextlib import nullcontext
+from unittest.mock import call, patch
 
 from flask import session
 from flask_login.utils import encode_cookie
+from werkzeug.exceptions import HTTPException
 
 from server.canvas_tokens import current_token, store_token
-from server.login import DEFAULT_SIGN_IN_MAX_AGE, complete_login
+from server.login import DEFAULT_SIGN_IN_MAX_AGE, complete_login, finish_login
 from server.models import Attendance, AttendanceStatus, CanvasToken, Section, Session, User, db
 from tests.unit.support import CS61A, CourseTestCase, DATA8, canvas_course, lab
 
@@ -63,8 +65,38 @@ class LoginTests(CourseTestCase):
                  patch("server.login.canvas_service.get_user_courses", return_value={}), \
                  patch("server.canvas_tokens.canvas_service.revoke_token") as revoke:
                 complete_login({"user": {"id": 2}, "access_token": "access"})
-            revoke.assert_called_once_with("previous")
+            # Then this sign-in's own: a student's isn't kept.
+            self.assertEqual(revoke.call_args_list, [call("previous"), call("access")])
             self.assertEqual(CanvasToken.query.filter_by(access_token="previous").count(), 0)
+
+    def tokens_revoked_signing_in(self, canvas_id, email, courses):
+        """The Canvas tokens revoked as Canvas user ``canvas_id`` signs in through
+        finish_login. ``courses`` may be an error, raised reading them."""
+        courses_patch = {"side_effect": courses} if isinstance(courses, Exception) else {"return_value": courses}
+        with self.app.test_request_context(), \
+             patch("server.login.canvas_service.get_profile",
+                   return_value={"primary_email": email, "short_name": "Name"}), \
+             patch("server.login.canvas_service.get_user_courses", **courses_patch), \
+             patch("server.login.canvas_service.revoke_token") as revoke:
+            try:
+                finish_login({"user": {"id": canvas_id}, "access_token": "access"})
+            except HTTPException as error:
+                self.assertEqual(error.code, 403)
+        db.session.rollback()
+        return [args.args[0] for args in revoke.call_args_list]
+
+    def test_canvas_tokens_not_kept_are_revoked(self):
+        cases = [
+            ("staff, so kept", 1, "staff@test", {str(CS61A): canvas_course("CS 61A", staff=True)}, []),
+            ("student", 2, "known@test", {str(CS61A): canvas_course("CS 61A", student=True)}, ["access"]),
+            # Canvas user 99 has the email of "staff" (Canvas user 1): refused.
+            ("email of another account", 99, "staff@test", {}, ["access"]),
+            ("Canvas error", 1, "staff@test", RuntimeError("Canvas is down"), ["access"]),
+        ]
+        for label, canvas_id, email, courses, revoked in cases:
+            with self.subTest(label), \
+                    self.assertLogs(level="ERROR") if isinstance(courses, Exception) else nullcontext():
+                self.assertEqual(self.tokens_revoked_signing_in(canvas_id, email, courses), revoked)
 
     def test_failed_sign_in_signs_out_whoever_was_signed_in(self):
         with self.app.test_request_context():
