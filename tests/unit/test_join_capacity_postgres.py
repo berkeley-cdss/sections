@@ -133,8 +133,8 @@ class ConcurrentJoinTests(CourseTestCase):
     def add_s1_and_s2_as_s2_joins(self, emails):
         """Staff add s1, then s2, to the lab with Add Students (``emails``),
         pausing before s2, while s2 joins it: the responses. In that pause staff
-        hold FOR KEY SHARE on the lab (from adding s1's row), and s2's join takes
-        its lock on s2, then the lab's. Then staff add s2."""
+        hold FOR KEY SHARE on the lab (from adding s1's row), so s2's join, once
+        it has its own lock as s2, waits for the lab. Then staff add s2."""
         db.session.get(Section, self.section_id).capacity = 30
         db.session.commit()
         db.session.remove()
@@ -159,17 +159,17 @@ class ConcurrentJoinTests(CourseTestCase):
                          set(self.student_ids))
 
     def test_staff_adding_a_student_as_they_join_the_section_does_not_deadlock(self):
-        # Adding s2 needs FOR KEY SHARE on s2's row (user_section's foreign key),
-        # which waits for the join's lock on s2, so the join mustn't be waiting
-        # for the lab meanwhile, or the two deadlock. Whichever adds s2 second
-        # finds them in it already, rather than adding their row twice.
+        # Adding s2 takes FOR KEY SHARE on s2's row (user_section's foreign key),
+        # which the join's lock on s2 mustn't block while the join waits for the
+        # lab, or the two deadlock. The join then finds s2 in it already, rather
+        # than adding their row twice.
         self.assert_both_in_the_lab(self.add_s1_and_s2_as_s2_joins("s1@test, s2@test"))
 
     def test_staff_saving_a_students_bcourses_email_as_they_join_does_not_deadlock(self):
         # Staff give s2's bCourses email, which differs from the one Sections has,
         # so Add Students finds them on the roster and saves it: an UPDATE of s2's
-        # row, which waits for the join's lock on s2. The join mustn't be waiting
-        # for the lab meanwhile, or the two deadlock.
+        # row, which the join's lock on s2 mustn't block while the join waits for
+        # the lab, or the two deadlock. Even FOR NO KEY UPDATE on the row would.
         roster = [{"canvas_id": "102", "email": "s2-bcourses@test", "name": "S2", "sid": None}]
         with patch.object(state, "current_token", return_value="access"), \
                 patch.object(state.canvas_service, "get_roster", return_value=roster):
@@ -177,6 +177,30 @@ class ConcurrentJoinTests(CourseTestCase):
         self.assert_both_in_the_lab(responses)
         db.session.remove()
         self.assertEqual(db.session.get(User, self.student_ids[1]).email, "s2-bcourses@test")
+
+    def test_a_student_cannot_take_the_seat_staff_are_filling(self):
+        # One seat. Staff add s1, and pause before committing, while s2 joins: the
+        # join waits for staff (their FOR KEY SHARE on the lab blocks its FOR
+        # UPDATE), then counts s1, so the lab isn't overfilled by a self-join.
+        s1, s2 = self.student_ids
+        add_student_helper = state.add_student_helper
+
+        def staff_pause_after(student, section):
+            add_student_helper(student, section)
+            if current_user.id == self.staff_id:
+                db.session.flush()  # s1's row, as Add Students writes it before it commits
+                time.sleep(2 * RACE_WINDOW)
+
+        with patch.object(state, "add_student_helper", staff_pause_after):
+            responses = self.at_once(
+                [(self.staff_id, "add_students", {"emails": "s1@test", "section_id": str(self.section_id)}),
+                 self.join(s2)],
+                delays=[0, RACE_WINDOW])
+        self.assertTrue(responses[0]["success"], responses)
+        self.assertFalse(responses[1]["success"], responses)
+        self.assertIn("already full", responses[1]["message"])
+        db.session.remove()
+        self.assertEqual([student.id for student in db.session.get(Section, self.section_id).students], [s1])
 
     def test_lowering_capacity_while_a_student_joins_keeps_it_within_capacity(self):
         # Two seats, one taken: the admin lowers it to one as the other student joins.
