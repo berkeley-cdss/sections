@@ -275,8 +275,7 @@ def block_rejoining(student: User, section_types) -> None:
 
 def rejoin_blocked_until(student: User, section_type: str, config: CourseConfig) -> int | None:
     """When ``student`` may join sections of this type on their own again, in
-    Unix seconds, or None if they may now. Turning the type's setting off lets
-    everyone in at once."""
+    Unix seconds, or None if they may now."""
     setting = REJOIN_BLOCK_SETTINGS.get(section_type)
     if setting is None or not getattr(config, setting):
         return None
@@ -926,6 +925,11 @@ def create_state_client(app: flask.Flask):
             kwargs["staff_url"] = clean_url("The staff page URL", kwargs["staff_url"], CourseConfig.staff_url)
         for key, value in kwargs.items():
             setattr(config, key, value)
+        # Turning a type's setting off lets the students waiting to join it in
+        # for good: their blocks don't come back if it's turned on again.
+        for section_type, setting in REJOIN_BLOCK_SETTINGS.items():
+            if kwargs.get(setting) is False:
+                RejoinBlock.query.filter_by(course=get_course(), section_type=section_type).delete()
         db.session.commit()
         return refresh_state()
 

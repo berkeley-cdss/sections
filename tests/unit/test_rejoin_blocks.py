@@ -93,6 +93,16 @@ class RejoinBlockTests(CourseTestCase):
         self.settings(block_rejoin_lab=False)
         self.assertTrue(self.join_as_known(self.other_lab_id)["success"])
 
+    def test_turning_the_setting_back_on_doesnt_bring_blocks_back(self):
+        self.settings(block_rejoin_lab=True, block_rejoin_tutoring=True)
+        self.remove_from_lab()
+        self.api("remove_students_from_tutoring", students="known@test")
+        self.settings(block_rejoin_lab=False)
+        self.settings(block_rejoin_lab=True)
+        self.assertTrue(self.join_as_known(self.other_lab_id)["success"])
+        # Only the lab's blocks were ended.
+        self.assertEqual([b.section_type for b in RejoinBlock.query.all()], ["Tutoring"])
+
     def test_admin_removals_block_too(self):
         self.settings(block_rejoin_lab=True, block_rejoin_tutoring=True)
         body = self.api("remove_students_from_tutoring", students="known@test").get_json()
