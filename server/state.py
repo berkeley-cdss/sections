@@ -1259,7 +1259,17 @@ def create_state_client(app: flask.Flask):
         emails = [email for email in parse_emails(emails) if email]
         if not emails:
             raise Failure("Enter the email of at least one student to add.")
-        students = []
+        # Ask bCourses first, if anyone isn't in the course here, before the
+        # section is locked below.
+        if any(offering_member(email=email) is None for email in emails):
+            roster = bcourses_roster("look up students who aren't in Sections yet")
+        # Then lock it before writing to anyone's row: saving a bCourses email
+        # (a unique column) locks their row, which a student joining the section
+        # waits for, holding the section's lock, to add theirs.
+        lock_sections([section])
+        # What was read above, such as students' sections, as of the lock: a
+        # student may have just joined the section. Nothing is written yet.
+        db.session.expire_all()
         for email in emails:
             student = offering_member(email=email)
             if student is not None and student.is_staff:
@@ -1283,9 +1293,6 @@ def create_state_client(app: flask.Flask):
                     take_bcourses_email(student, roster_email)
                 if not student.is_member_of(get_course()):
                     student.set_role(get_course(), is_staff=False)
-            students.append(student)
-        lock_sections([section], students)
-        for student in students:
             add_student_helper(student, section)
             # Staff put them back, as after removing the wrong student: they
             # may switch sections of this type on their own again.

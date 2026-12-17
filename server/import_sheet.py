@@ -174,18 +174,14 @@ def enrolled_count(section_id: int) -> int:
         .filter(user_section.c.section_id == section_id).scalar()
 
 
-def lock_sections(sections, students):
+def lock_sections(sections):
     """Lock ``sections``' rows until the caller commits, as join_section locks the
-    section it joins, in id order (so two requests can't deadlock), then read
-    ``students``' sections again: a student who joined one of them meanwhile is
-    in it, rather than added to it twice. Call it after any lookups that ask
-    Canvas, so students joining wait as little as possible."""
+    section it joins, in id order, so two requests can't deadlock. A student who
+    joined one of them before this returns is in it, as the database has it, but
+    maybe not in the sections loaded with them (lazy="joined"): read those again.
+    Call it after any lookups that ask Canvas, so joins wait as little as possible."""
     ids = sorted({section.id for section in sections})
-    # Flushes first, so new students have ids below.
     db.session.query(Section.id).filter(Section.id.in_(ids)).order_by(Section.id).with_for_update().all()
-    # Sections are loaded with the user (lazy="joined"), maybe before the lock:
-    # all of them again, in one query.
-    User.query.filter(User.id.in_({student.id for student in students})).populate_existing().all()
 
 
 def check_capacity(section: Section, capacity: int):
@@ -348,7 +344,12 @@ def import_enrollment(data: Iterator):
         section = row_section(row, staff, sections)
         moves.append((student, section))
         placed.setdefault(section.name, []).append(student)
-    lock_sections([section for _, section in moves], [student for student, _ in moves])
+    # The writes above (new students, roles) don't change a unique column, so
+    # they don't hold a lock on anyone's row that a join's insert (FOR KEY
+    # SHARE on its student) would wait for while holding its section.
+    lock_sections([section for _, section in moves])
+    # Their sections again, in one query, with any joins committed meanwhile.
+    User.query.filter(User.id.in_({student.id for student, _ in moves})).populate_existing().all()
     for student, section in moves:
         move_to_section(student, section, course)
     db.session.flush()  # gives new students their ids
