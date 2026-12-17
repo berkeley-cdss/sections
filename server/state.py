@@ -29,7 +29,8 @@ from server.api_keys import (
 from server.login import sync_offering_role
 from server.course_staff import StaffCheck, can_teach_here
 from server.offering import OFFERING_URL_PREFIX, get_canvas_course_id, get_course, get_course_name, load_offering
-from server.import_sheet import check_capacity, enrolled_count, import_sections_from_url, import_enrollment_from_url, parse_capacity
+from server.import_sheet import (check_capacity, enrolled_count, import_sections_from_url, import_enrollment_from_url,
+                                 lock_sections, parse_capacity)
 
 from server.models import (
     ApiKey,
@@ -230,6 +231,8 @@ NAMES_SHOWN = 10
 def add_student_helper(student: User, target_section: Section):
     # Only the target's offering matters; the person may be in other offerings too.
     sections = student.sections_in(target_section.course)
+    if target_section in sections:
+        return  # already in it; leaving and rejoining it would add their row twice
     if len(set([s.name for s in sections])) != len(sections):
         raise Failure("Student has multiple sections of the same type")
 
@@ -1256,6 +1259,7 @@ def create_state_client(app: flask.Flask):
         emails = [email for email in parse_emails(emails) if email]
         if not emails:
             raise Failure("Enter the email of at least one student to add.")
+        students = []
         for email in emails:
             student = offering_member(email=email)
             if student is not None and student.is_staff:
@@ -1279,6 +1283,9 @@ def create_state_client(app: flask.Flask):
                     take_bcourses_email(student, roster_email)
                 if not student.is_member_of(get_course()):
                     student.set_role(get_course(), is_staff=False)
+            students.append(student)
+        lock_sections([section], students)
+        for student in students:
             add_student_helper(student, section)
             # Staff put them back, as after removing the wrong student: they
             # may switch sections of this type on their own again.

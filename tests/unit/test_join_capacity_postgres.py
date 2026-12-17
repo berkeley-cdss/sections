@@ -54,10 +54,11 @@ class ConcurrentJoinTests(CourseTestCase):
             db.session.commit()
         super().tearDown()
 
-    def at_once(self, requests, slow=()):
+    def at_once(self, requests, slow=(), delays=None):
         """Post each (user ID, API method, arguments) at the same moment; their
         responses. Each (module, name) in ``slow`` is patched to pause after it
-        runs, between a request's capacity check and its commit."""
+        runs, between a request's capacity check and its commit. ``delays``, if
+        given, holds each request back that many seconds first."""
         clients = []
         for user_id, _, _ in requests:
             client = self.app.test_client()
@@ -72,6 +73,8 @@ class ConcurrentJoinTests(CourseTestCase):
         def post(n):
             _, method, args = requests[n]
             start.wait()
+            if delays:
+                time.sleep(delays[n])
             responses[n] = clients[n].post(f"/offerings/{CS61A}/api/{method}", json=args).get_json()
 
         def pausing(original):
@@ -125,3 +128,30 @@ class ConcurrentJoinTests(CourseTestCase):
         db.session.remove()
         section = db.session.get(Section, self.section_id)
         self.assertLessEqual(len(section.students), section.capacity)
+
+    def staff_add_s2_as_they_join(self, staff_request):
+        """s2 joins the lab, and pauses before committing, while staff add them
+        to it with ``staff_request`` (API method, arguments): the responses.
+        Staff read s2's sections before the join commits."""
+        db.session.get(Section, self.section_id).capacity = 30
+        db.session.commit()
+        db.session.remove()
+        s2 = self.student_ids[1]
+        responses = self.at_once([self.join(s2), (self.staff_id, *staff_request)],
+                                 slow=[(state, "add_student_helper")], delays=[0, RACE_WINDOW / 2])
+        self.assertEqual([response["success"] for response in responses], [True, True], responses)
+        db.session.remove()
+        self.assertEqual([student.id for student in db.session.get(Section, self.section_id).students], [s2])
+
+    def test_add_students_waits_for_a_join_to_the_section_and_adds_them_once(self):
+        self.staff_add_s2_as_they_join(("add_students", {"emails": "s2@test", "section_id": str(self.section_id)}))
+
+    def test_enrollment_import_waits_for_a_join_to_the_section_and_adds_them_once(self):
+        self.make_staff_admin()
+        section = db.session.get(Section, self.section_id)
+        section.start_time, _ = state.parse_section_times("M", "10:00a", "11:00a")
+        db.session.commit()
+        sheet = [["Student Email", "Student Name", "Staff Email", "Location", "Day", "Start", "Type"],
+                 ["s2@test", "S2", "staff@test", "Room", "M", "10:00a", "Lab"]]
+        with patch("server.import_sheet.read_spreadsheet", return_value=sheet):
+            self.staff_add_s2_as_they_join(("import_enrollment_from_sheet", {"url": "https://docs.google.com/x"}))

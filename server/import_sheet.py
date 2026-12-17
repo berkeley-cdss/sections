@@ -174,6 +174,20 @@ def enrolled_count(section_id: int) -> int:
         .filter(user_section.c.section_id == section_id).scalar()
 
 
+def lock_sections(sections, students):
+    """Lock ``sections``' rows until the caller commits, as join_section locks the
+    section it joins, in id order (so two requests can't deadlock), then read
+    ``students``' sections again: a student who joined one of them meanwhile is
+    in it, rather than added to it twice. Call it after any lookups that ask
+    Canvas, so students joining wait as little as possible."""
+    ids = sorted({section.id for section in sections})
+    # Flushes first, so new students have ids below.
+    db.session.query(Section.id).filter(Section.id.in_(ids)).order_by(Section.id).with_for_update().all()
+    # Sections are loaded with the user (lazy="joined"), maybe before the lock:
+    # all of them again, in one query.
+    User.query.filter(User.id.in_({student.id for student in students})).populate_existing().all()
+
+
 def check_capacity(section: Section, capacity: int):
     """Fail if ``section`` already has more students than ``capacity``.
 
@@ -316,6 +330,7 @@ def import_enrollment(data: Iterator):
     # Each section type's students, whose blocks on joining it end (as with
     # Add Students): staff have put them in a section of the type.
     placed = {}
+    moves = []
     for row in rows:
         student = people.get(row.student_email.lower())
         if student is None:
@@ -331,8 +346,11 @@ def import_enrollment(data: Iterator):
         except Failure as failure:
             raise Failure(f"Row {row.number}: {failure}")
         section = row_section(row, staff, sections)
-        move_to_section(student, section, course)
+        moves.append((student, section))
         placed.setdefault(section.name, []).append(student)
+    lock_sections([section for _, section in moves], [student for student, _ in moves])
+    for student, section in moves:
+        move_to_section(student, section, course)
     db.session.flush()  # gives new students their ids
     for section_type, students in placed.items():
         RejoinBlock.query.filter(
@@ -417,6 +435,8 @@ def row_section(row: EnrollmentRow, staff: User, sections: dict) -> Section:
 
 def move_to_section(student: User, section: Section, course: str):
     """Put ``student`` in ``section``, out of any other section of its type here."""
+    if section in student.sections:
+        return  # already in it; leaving and rejoining it would add their row twice
     for other in student.sections_in(course):
         if other.name == section.name:
             student.sections.remove(other)
