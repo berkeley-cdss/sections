@@ -227,9 +227,29 @@ def find_on_roster(roster: list[dict], email: str) -> dict | None:
 NAMES_SHOWN = 10
 
 
+def lock_student(student: User):
+    """Lock ``student``'s row until the commit, so requests changing their
+    sections take turns, and read their sections again as of the lock.
+
+    FOR NO KEY UPDATE: it doesn't block the FOR KEY SHARE lock Postgres takes on
+    the row when another request adds them to a section (user_section's foreign
+    key). Lock the student before any section, so two requests can't deadlock."""
+    if student.id is None:
+        return  # just added, so no other request can see them yet
+    User.query.filter_by(id=student.id).with_for_update(of=User, key_share=True).one()
+    # Sections are loaded with the user (lazy="joined"), maybe before the lock.
+    db.session.expire(student, ["sections"])
+
+
 def add_student_helper(student: User, target_section: Section):
+    # They may have joined a section themselves since they were loaded.
+    lock_student(student)
     # Only the target's offering matters; the person may be in other offerings too.
     sections = student.sections_in(target_section.course)
+    # Already in it, e.g. after joining while staff added them: nothing changes.
+    # Leaving and rejoining it would add their row twice.
+    if target_section in sections:
+        return
     if len(set([s.name for s in sections])) != len(sections):
         raise Failure("Student has multiple sections of the same type")
 
@@ -625,23 +645,22 @@ def create_state_client(app: flask.Flask):
         # Locks the student's own row until the commit below, so their joins take
         # turns: otherwise two for different sections of one type (two labs)
         # could each find no section of that type to leave, and both get in.
-        # Always locked before the section, so two requests can't deadlock.
-        # key_share: FOR NO KEY UPDATE, which still makes their joins take turns,
-        # but doesn't block the FOR KEY SHARE lock Postgres takes on this row when
-        # another request adds them to a section (user_section's foreign key):
-        # staff adding them to the section locked below would otherwise deadlock
-        # with this join.
-        student: User = User.query.filter_by(id=current_user.id).with_for_update(of=User, key_share=True).one()
-        # Their sections are read again after the locks, with any change committed
-        # while this waited for them.
-        db.session.expire(student, ["sections"])
+        # Their sections are read after the locks, with any change committed while
+        # this waited for them.
+        student: User = current_user._get_current_object()
+        lock_student(student)
 
         # Locks the section's row until the commit below, so students joining it
         # at the same moment take turns, and each counts the others who got in
         # first: otherwise two could both see the last seat free.
+        # key_share: FOR NO KEY UPDATE, as for the student, so staff adding others
+        # to the section (FOR KEY SHARE on it) don't make this wait while it holds
+        # the student's lock: they may update the student's row next (Add Students
+        # saving their bCourses email), which would deadlock. It still waits for
+        # an admin changing the capacity (check_capacity's FOR UPDATE).
         target_section: Section = Section.query.filter_by(
             id=target_section_id, course=get_course()
-        ).with_for_update(of=Section).populate_existing().one()
+        ).with_for_update(of=Section, key_share=True).populate_existing().one()
         # populate_existing: if the section was already loaded, its capacity is
         # re-read as of the lock, e.g. after an admin lowered it meanwhile.
 

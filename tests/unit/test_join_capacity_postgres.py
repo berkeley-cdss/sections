@@ -130,17 +130,15 @@ class ConcurrentJoinTests(CourseTestCase):
         labs = db.session.get(User, student_id).sections_in("cs61a")
         self.assertEqual(len(labs), 1, labs)
 
-    def test_staff_adding_a_student_as_they_join_the_section_does_not_deadlock(self):
-        # Adding someone to a section takes FOR KEY SHARE on their users row and
-        # the section's (user_section's foreign keys). Staff add s1 then s2 to the
-        # lab, pausing between them; meanwhile s2 joins it. Staff hold the lab's
-        # KEY SHARE (from s1's row) while s2's join, holding its lock on s2, waits
-        # for the lab. Then staff add s2, which needs KEY SHARE on s2: a FOR
-        # UPDATE lock on s2 would block that, and the two would deadlock.
+    def add_s1_and_s2_as_s2_joins(self, emails):
+        """Staff add s1, then s2, to the lab with Add Students (``emails``),
+        pausing before s2, while s2 joins it: the responses. In that pause staff
+        hold FOR KEY SHARE on the lab (from adding s1's row), and s2's join takes
+        its lock on s2, then the lab's. Then staff add s2."""
         db.session.get(Section, self.section_id).capacity = 30
         db.session.commit()
         db.session.remove()
-        s1, s2 = self.student_ids
+        s2 = self.student_ids[1]
         add_student_helper = state.add_student_helper
 
         def staff_pause_before_s2(student, section):
@@ -149,13 +147,36 @@ class ConcurrentJoinTests(CourseTestCase):
             return add_student_helper(student, section)
 
         with patch.object(state, "add_student_helper", staff_pause_before_s2):
-            responses = self.at_once(
-                [(self.staff_id, "add_students", {"emails": "s1@test, s2@test", "section_id": str(self.section_id)}),
+            return self.at_once(
+                [(self.staff_id, "add_students", {"emails": emails, "section_id": str(self.section_id)}),
                  self.join(s2)],
                 delays=[0, RACE_WINDOW])
+
+    def assert_both_in_the_lab(self, responses):
         self.assertEqual([response["success"] for response in responses], [True, True], responses)
         db.session.remove()
-        self.assertEqual({student.id for student in db.session.get(Section, self.section_id).students}, {s1, s2})
+        self.assertEqual({student.id for student in db.session.get(Section, self.section_id).students},
+                         set(self.student_ids))
+
+    def test_staff_adding_a_student_as_they_join_the_section_does_not_deadlock(self):
+        # Adding s2 needs FOR KEY SHARE on s2's row (user_section's foreign key),
+        # which waits for the join's lock on s2, so the join mustn't be waiting
+        # for the lab meanwhile, or the two deadlock. Whichever adds s2 second
+        # finds them in it already, rather than adding their row twice.
+        self.assert_both_in_the_lab(self.add_s1_and_s2_as_s2_joins("s1@test, s2@test"))
+
+    def test_staff_saving_a_students_bcourses_email_as_they_join_does_not_deadlock(self):
+        # Staff give s2's bCourses email, which differs from the one Sections has,
+        # so Add Students finds them on the roster and saves it: an UPDATE of s2's
+        # row, which waits for the join's lock on s2. The join mustn't be waiting
+        # for the lab meanwhile, or the two deadlock.
+        roster = [{"canvas_id": "102", "email": "s2-bcourses@test", "name": "S2", "sid": None}]
+        with patch.object(state, "current_token", return_value="access"), \
+                patch.object(state.canvas_service, "get_roster", return_value=roster):
+            responses = self.add_s1_and_s2_as_s2_joins("s1@test, s2-bcourses@test")
+        self.assert_both_in_the_lab(responses)
+        db.session.remove()
+        self.assertEqual(db.session.get(User, self.student_ids[1]).email, "s2-bcourses@test")
 
     def test_lowering_capacity_while_a_student_joins_keeps_it_within_capacity(self):
         # Two seats, one taken: the admin lowers it to one as the other student joins.
