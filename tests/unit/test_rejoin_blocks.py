@@ -3,8 +3,11 @@
 import time
 from unittest.mock import patch
 
-from server.models import CourseConfig, RejoinBlock, Section, User, db
-from tests.unit.support import CourseTestCase, lab
+from flask import g
+
+from server.import_sheet import import_enrollment, parse_time_string
+from server.models import CourseConfig, Offering, RejoinBlock, Section, User, db
+from tests.unit.support import CS61A, CourseTestCase, lab
 
 
 class RejoinBlockTests(CourseTestCase):
@@ -81,6 +84,22 @@ class RejoinBlockTests(CourseTestCase):
         self.remove_from_lab()
         self.api("remove_students_from_tutoring", students="known@test")
         self.add_students("known@test")
+        self.assertTrue(self.join_as_known(self.other_lab_id)["success"])
+        self.assertEqual([b.section_type for b in RejoinBlock.query.all()], ["Tutoring"])
+
+    def test_an_enrollment_import_ends_that_types_block(self):
+        self.settings(block_rejoin_lab=True, block_rejoin_tutoring=True)
+        self.remove_from_lab()
+        self.api("remove_students_from_tutoring", students="known@test")
+        db.session.get(Section, self.section_id).start_time = parse_time_string("M", "10:00a")
+        db.session.commit()
+        with self.app.test_request_context():
+            g.offering = Offering.query.filter_by(canvas_id=CS61A).one()
+            import_enrollment(iter([
+                ["Student Email", "Student Name", "Staff Email", "Location", "Day", "Start", "Type"],
+                ["known@test", "Known", "staff@test", "Room", "M", "10:00a", "Lab"],
+            ]))
+        db.session.remove()
         self.assertTrue(self.join_as_known(self.other_lab_id)["success"])
         self.assertEqual([b.section_type for b in RejoinBlock.query.all()], ["Tutoring"])
 

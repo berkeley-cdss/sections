@@ -14,7 +14,7 @@ from server.course_staff import StaffCheck
 from server.offering import get_course
 from server.google_sheets import read_spreadsheet
 from dataclasses import asdict, dataclass, field, fields
-from server.models import Failure, Section, User, check_fits, db, find_or_add_person, user_section, with_email
+from server.models import Failure, RejoinBlock, Section, User, check_fits, db, find_or_add_person, user_section, with_email
 
 # Sample Spreadsheet Link: https://docs.google.com/spreadsheets/d/1WL7gXiBxPe6aUFBKfEOVS6iY27ITy9mARupLoJX-ouE/edit?usp=sharing
 pst = ZoneInfo("US/Pacific")
@@ -313,6 +313,9 @@ def import_enrollment(data: Iterator):
     people = people_by_email({email for row in rows for email in (row.student_email, row.staff_email)})
     sections = sections_by_key(course)
     staff_check = StaffCheck()
+    # Each section type's students, whose blocks on joining it end (as with
+    # Add Students): staff have put them in a section of the type.
+    placed = {}
     for row in rows:
         student = people.get(row.student_email.lower())
         if student is None:
@@ -327,7 +330,16 @@ def import_enrollment(data: Iterator):
             staff_check.check(staff, row.staff_email)
         except Failure as failure:
             raise Failure(f"Row {row.number}: {failure}")
-        move_to_section(student, row_section(row, staff, sections), course)
+        section = row_section(row, staff, sections)
+        move_to_section(student, section, course)
+        placed.setdefault(section.name, []).append(student)
+    db.session.flush()  # gives new students their ids
+    for section_type, students in placed.items():
+        RejoinBlock.query.filter(
+            RejoinBlock.course == course,
+            RejoinBlock.section_type == section_type,
+            RejoinBlock.user_id.in_({student.id for student in students}),
+        ).delete(synchronize_session=False)
     db.session.commit()
 
 
