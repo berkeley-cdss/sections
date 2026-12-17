@@ -840,15 +840,16 @@ def create_state_client(app: flask.Flask):
     @api
     @admin_required
     def update_section_staff(section_id: str, staff_id: str):
-        """Assign the section to the staff member with this id, or leave it
-        unassigned if the id is blank."""
+        """Assign the section to the staff member with this id, one of those
+        list_staff offers, or leave it unassigned if the id is blank."""
         section_id = int(section_id)
         section = Section.query.filter_by(id=section_id, course=get_course()).one()
         if staff_id:
             staff = db.session.get(User, int(staff_id))
             if staff is None:
                 raise Failure("That person isn't on staff in this course.")
-            StaffCheck().check(staff, staff.email)
+            # Not given their email: the id may be anyone's in Sections.
+            StaffCheck().check(staff)
             section.staff = staff
         else:
             section.staff = None
