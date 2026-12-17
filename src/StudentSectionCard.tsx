@@ -6,7 +6,7 @@ import Button from "react-bootstrap/Button";
 import Card from "react-bootstrap/Card";
 import ListGroup from "react-bootstrap/ListGroup";
 import { Link } from "react-router-dom";
-import { configAllows, getEnrollmentCount, sectionTitle } from "./models";
+import { configAllows, getEnrollmentCount, rejoinBlockedUntil, sectionTitle } from "./models";
 import type { Section } from "./models";
 import SectionCard from "./SectionCard";
 import StateContext from "./StateContext";
@@ -20,7 +20,8 @@ type Props = {
 };
 
 export default function StudentSectionCard({ section }: Props): React.ReactElement {
-  const { config, currentUser, enrolledSections } = useContext(StateContext);
+  const state = useContext(StateContext);
+  const { config, currentUser, enrolledSections } = state;
   const enrollmentCount = getEnrollmentCount(section);
   const hasSpace = section.capacity > enrollmentCount;
   const enrolledInThisSection = enrolledSections?.some(
@@ -108,6 +109,8 @@ export default function StudentSectionCard({ section }: Props): React.ReactEleme
         </Card.Body>
         {hasSpace &&
         !isStaff &&
+        // The page says why, and until when (SectionTypePage).
+        rejoinBlockedUntil(state, section.name) == null &&
         // checks if student is enrolled in that particular section
         configAllows(
           config,
