@@ -12,6 +12,7 @@ import StudentPhoto from "./StudentPhoto";
 import { canEditSection, nextSessionStartTime } from "./models";
 import type { AttendanceStatusType, Person, SectionDetails, Session } from "./models";
 import StateContext from "./StateContext";
+import type { AttendanceQueue } from "./useAttendanceQueue";
 import useSectionAPI from "./useSectionAPI";
 
 const TableHolder = styled.div`
@@ -43,11 +44,11 @@ function deleteQuestion(session: Session): string {
 type Props = {
   section: SectionDetails;
   session?: Session | null;
+  attendance: AttendanceQueue;
 };
 
-export default function SessionAttendance({ section, session }: Props) {
+export default function SessionAttendance({ section, session, attendance }: Props) {
   const startSession = useSectionAPI("start_session");
-  const setAttendance = useSectionAPI("set_attendance");
   const deleteSession = useSectionAPI("delete_session");
 
   const { currentUser } = useContext(StateContext);
@@ -84,12 +85,8 @@ export default function SessionAttendance({ section, session }: Props) {
     if (session == null) {
       return null;
     }
-    for (const attendance of session.attendances) {
-      if (attendance.student.email === email) {
-        return attendance.status;
-      }
-    }
-    return null;
+    const saved = session.attendances.find((record) => record.student.email === email);
+    return attendance.statusOf(session.id, email, saved?.status ?? null);
   };
 
   return (
@@ -157,12 +154,14 @@ export default function SessionAttendance({ section, session }: Props) {
                       editable={canEdit && session != null}
                       status={getStudentAttendanceStatus(student.email)}
                       onClick={(status) => {
-                        if (canEdit && session != null)
-                          setAttendance({
-                            session_id: session.id,
-                            students: student.email,
-                            status,
-                          });
+                        // Clicking the status already shown changes nothing.
+                        if (
+                          canEdit &&
+                          session != null &&
+                          status !== getStudentAttendanceStatus(student.email)
+                        ) {
+                          attendance.mark(session.id, student.email, status);
+                        }
                       }}
                     />
                   </td>
@@ -176,7 +175,7 @@ export default function SessionAttendance({ section, session }: Props) {
         <AddStudentModal
           show={adding}
           onAdd={(addedStudents) =>
-            setAttendance({
+            attendance.send({
               session_id: session.id,
               students: addedStudents,
               status: "present" satisfies AttendanceStatusType,

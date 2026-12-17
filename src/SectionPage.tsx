@@ -85,7 +85,9 @@ export default function SectionPage({ id }: Props): React.ReactNode {
   }
 
   return (
-    <SectionStateContext.Provider value={{ ...section, updateState: setSection }}>
+    // Through showSection, so a late answer for a section left since (e.g. its
+    // queued attendance changes) doesn't replace the one now shown.
+    <SectionStateContext.Provider value={{ ...section, updateState: showSection }}>
       <Container>
         <br />
         <Row>
