@@ -102,6 +102,14 @@ class LoginTests(CourseTestCase):
                     self.assertLogs(level="ERROR") if isinstance(courses, Exception) else nullcontext():
                 self.assertEqual(self.tokens_revoked_signing_in(canvas_id, email, courses), revoked)
 
+    def test_token_is_revoked_when_starting_the_new_session_fails(self):
+        with self.app.test_request_context(), \
+             patch("server.login.discard_token", side_effect=RuntimeError("database is down")), \
+             patch("server.login.canvas_service.revoke_token") as revoke, \
+             self.assertRaises(RuntimeError):
+            complete_login({"user": {"id": 1}, "access_token": "access"})
+        self.assertEqual(revoke.call_args_list, [call("access")])
+
     def test_failed_sign_in_signs_out_whoever_was_signed_in(self):
         with self.app.test_request_context():
             session["_user_id"] = self.staff.get_id()

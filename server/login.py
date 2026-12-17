@@ -59,13 +59,14 @@ def complete_login(token: dict):
     Revokes the response's access token unless it's kept for staff (see
     _sign_in), including when signing in fails, so no token is left valid at
     Canvas that nothing will use."""
-    # First, so a sign-in that fails (say an email that belongs to another
-    # account) doesn't leave the browser signed in as whoever used it before.
-    # Any token from this browser's previous sign-in is revoked.
-    start_new_session()
     access_token = token["access_token"]
     kept = False
     try:
+        # First, so a sign-in that fails (say an email that belongs to another
+        # account) doesn't leave the browser signed in as whoever used it
+        # before. Any token from this browser's previous sign-in is revoked.
+        # Inside the try, so the new token is revoked if this fails too.
+        start_new_session()
         kept = _sign_in(token, access_token)
     finally:
         if not kept:
