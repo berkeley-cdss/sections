@@ -134,7 +134,7 @@ Python runs one thread at a time per worker, so an instance's throughput is set 
 
 ### Load Balancer
 
-Production is reached at `sections.berkeley.edu` through the `cdss-web-apps` external Application Load Balancer in `production-cdss-web-apps`, shared with oh (`oh.berkeley.edu`). Its URL map sends each host to the service's serverless network endpoint group (`sections-neg`). The workflow's `--ingress=internal-and-cloud-load-balancing` lets only the load balancer reach the service, so the `run.app` URL returns 404 from the internet.
+Production is reached at `sections.berkeley.edu` through the `cdss-web-apps` external Application Load Balancer in `production-cdss-web-apps`, shared with oh (`oh.berkeley.edu`) and seating (`seating.berkeley.edu`). Its URL map sends each host to the service's serverless network endpoint group (`sections-neg`). The workflow's `--ingress=internal-and-cloud-load-balancing` lets only the load balancer reach the service, so the `run.app` URL returns 404 from the internet.
 
 The load balancer adds `<client address>, <load balancer address>` to `X-Forwarded-For`, so the workflow sets `TRUSTED_PROXY_HOPS=1`: the failed API key limit (see [API](api.md)) counts attempts against the entry before the load balancer's. The two settings go together:
 
