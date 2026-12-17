@@ -622,6 +622,14 @@ def create_state_client(app: flask.Flask):
         ).first():
             return refresh_state()
 
+        # Locks the student's own row until the commit below, so their joins take
+        # turns: otherwise two for different sections of one type (two labs)
+        # could each find no section of that type to leave, and both get in.
+        # Always locked before the section, so two requests can't deadlock.
+        student: User = User.query.filter_by(id=current_user.id).with_for_update(of=User).one()
+        # Their sections as of the lock, with any join that committed meanwhile.
+        db.session.expire(student, ["sections"])
+
         # Locks the section's row until the commit below, so students joining it
         # at the same moment take turns, and each counts the others who got in
         # first: otherwise two could both see the last seat free.
@@ -642,14 +650,14 @@ def create_state_client(app: flask.Flask):
         }
         can_join, can_change, one, several = rules.get(target_section.name, (True, True, "section", "sections"))
         # Whether they'd be leaving a section of the same type for this one.
-        changing = any(section.name == target_section.name for section in current_user.sections_in(get_course()))
+        changing = any(section.name == target_section.name for section in student.sections_in(get_course()))
         if changing and not (can_join and can_change):
             raise Failure(f"Students can't change their enrolled {one}.")
         if not can_join:
             raise Failure(f"Students can't add themselves to {several}.")
         # Staff may join a section, as when trying the app; only students are kept out.
-        blocked_until = None if current_user.is_staff else \
-            rejoin_blocked_until(current_user, target_section.name, config)
+        blocked_until = None if student.is_staff else \
+            rejoin_blocked_until(student, target_section.name, config)
         if blocked_until is not None:
             raise Failure(f"Course staff removed you from a {one}, so you can't join {several} yourself "
                           f"until {berkeley_time(blocked_until)}. Ask course staff if you need to join one "
@@ -668,7 +676,7 @@ def create_state_client(app: flask.Flask):
             check_enrollment_code(target_section, enrollment_code)
         # remove them from *all* old_sections for now
 
-        add_student_helper(current_user, target_section)
+        add_student_helper(student, target_section)
         db.session.commit()
 
         return refresh_state()

@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 from server import state
 from server.models import CourseConfig, Section, User, db
-from tests.unit.support import CS61A, CourseTestCase, canvas_course
+from tests.unit.support import CS61A, CourseTestCase, canvas_course, lab
 
 POSTGRES_URL = os.getenv("TEST_POSTGRES_URL")
 # Long enough that both requests have checked the section's capacity before
@@ -108,6 +108,22 @@ class ConcurrentJoinTests(CourseTestCase):
         [refused] = [response for response in responses if not response["success"]]
         self.assertIn("already full", refused["message"])
         self.assertEqual(self.enrolled(), 1)
+
+    def test_one_student_joining_two_labs_at_once_ends_up_in_one(self):
+        other_lab = lab("cs61a", location="Other room")
+        db.session.add(other_lab)
+        db.session.commit()
+        other_lab_id = other_lab.id
+        db.session.remove()
+        student_id = self.student_ids[0]
+        responses = self.at_once(
+            [self.join(student_id), (student_id, "join_section", {"target_section_id": str(other_lab_id)})],
+            slow=[(state, "add_student_helper")])
+        # Whichever ran second moved them from the other's lab.
+        self.assertEqual([response["success"] for response in responses], [True, True], responses)
+        db.session.remove()
+        labs = db.session.get(User, student_id).sections_in("cs61a")
+        self.assertEqual(len(labs), 1, labs)
 
     def test_lowering_capacity_while_a_student_joins_keeps_it_within_capacity(self):
         # Two seats, one taken: the admin lowers it to one as the other student joins.
