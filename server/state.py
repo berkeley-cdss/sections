@@ -626,7 +626,12 @@ def create_state_client(app: flask.Flask):
         # turns: otherwise two for different sections of one type (two labs)
         # could each find no section of that type to leave, and both get in.
         # Always locked before the section, so two requests can't deadlock.
-        student: User = User.query.filter_by(id=current_user.id).with_for_update(of=User).one()
+        # key_share: FOR NO KEY UPDATE, which still makes their joins take turns,
+        # but doesn't block the FOR KEY SHARE lock Postgres takes on this row when
+        # another request adds them to a section (user_section's foreign key):
+        # staff adding them to the section locked below would otherwise deadlock
+        # with this join.
+        student: User = User.query.filter_by(id=current_user.id).with_for_update(of=User, key_share=True).one()
         # Their sections as of the lock, with any join that committed meanwhile.
         db.session.expire(student, ["sections"])
 
