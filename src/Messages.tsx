@@ -8,16 +8,16 @@ type Props = {
 };
 
 export default function Messages({ messages, onChange }: Props) {
-  const hideMessage = (i: number) =>
-    onChange?.(messages.slice(0, i).concat(messages.slice(i + 1)));
+  const hideMessage = (id: number) =>
+    onChange?.(messages.filter((message) => message.id !== id));
   return (
     <>
-      {messages.map((message, i) => (
+      {messages.map((message) => (
         <Alert
           variant={message.variant}
-          onClose={() => hideMessage(i)}
+          onClose={() => hideMessage(message.id)}
           dismissible={onChange != null}
-          key={i}
+          key={message.id}
         >
           {message.text}
         </Alert>
