@@ -2,7 +2,7 @@ import { useCallback, useContext, useMemo, useRef, useState } from "react";
 import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
 import Modal from "react-bootstrap/Modal";
-import MessageContext, { type Message } from "./MessageContext";
+import MessageContext, { newMessage, type Message } from "./MessageContext";
 import Messages from "./Messages";
 import useStateAPI from "./useStateAPI";
 
@@ -12,14 +12,14 @@ type Props = {
 };
 
 export default function MergeStudentsModal({ show, onClose }: Props) {
-  // The keyboard and screen readers can't reach the page's messages while the
-  // modal is open, so errors are shown in it instead. The success message goes to the page, which the modal closes onto.
+  // The page's messages are hidden behind the modal, so errors are shown in
+  // it instead. The success message goes to the page, which the modal closes onto.
   const { pushMessage: pushPageMessage } = useContext(MessageContext);
   const [errors, setErrors] = useState<Array<Message>>([]);
   const modalMessages = useMemo(
     () => ({
       pushMessage: (text: string) =>
-        setErrors((current) => current.concat([{ text, variant: "danger" }])),
+        setErrors((current) => current.concat([newMessage(text)])),
     }),
     [],
   );

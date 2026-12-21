@@ -66,8 +66,12 @@ def test_admin_syncs_students_with_bcourses(site, database):
     assert students(database) == {"jimmyxu@example.com", "dropped@example.com"}
 
     site.click("Sync", dialog)
-    site.wait(lambda: site.has_text("Added 2 students and removed 1. "
-                                    "Updated 1 emails: jimmyxu@example.com → jx@berkeley.edu."))
+    # The result stays in the dialog, since it can list many students.
+    site.wait(lambda: "Added 2 students and removed 1. "
+                      "Updated 1 emails: jimmyxu@example.com → jx@berkeley.edu." in dialog.text)
+    assert "This will add" not in dialog.text
+    site.find('.//*[contains(@class, "modal-footer")]/button[normalize-space()="Close"]', dialog).click()
+    site.wait(lambda: not site.driver.find_elements(By.XPATH, '//*[@role="dialog"]'))
     assert students(database) == {"jx@berkeley.edu", "sharon@berkeley.edu", "angelaz8@berkeley.edu"}
     with database() as session:
         assert [user.email for user in session.get(Section, LAB_ID).students] == ["jx@berkeley.edu"]
@@ -233,3 +237,42 @@ def test_messages_do_not_cover_the_header(site):
     site.click("Oski Bear")
     site.click("Log out")
     site.wait(lambda: OFFERING not in site.driver.current_url)
+
+
+def test_a_failed_sync_check_shows_why_in_the_dialog(site):
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    site.click("Roster Management", site.find('//*[@role="tablist"]'))
+    site.driver.execute_cdp_cmd("Network.enable", {})
+    site.driver.execute_cdp_cmd("Network.setBlockedURLs", {"urls": ["*preview_bcourses_sync*"]})
+    try:
+        site.click("Sync bCourses Students")
+        dialog = site.find('//*[@role="dialog"]')
+        site.wait(lambda: "Couldn't reach Sections." in dialog.text)
+    finally:
+        site.driver.execute_cdp_cmd("Network.setBlockedURLs", {"urls": []})
+
+
+def test_messages_do_not_cover_dialogs_and_the_newest_is_first(site):
+    size = site.driver.get_window_size()
+    site.visit(f"{OFFERING}/admin", TEACHER)  # sign in before shrinking the window
+    try:
+        site.driver.set_window_size(500, 700)
+        field = site.find('//input[@id="staff-url"]')
+        field.send_keys("not a link")
+        site.click("Save", field.find_element(By.XPATH, ".."))
+        site.find('//*[@role="alert"]')
+        # Not a real click: at this width the message covers the tab.
+        site.driver.execute_script("arguments[0].click()", site.button("Roster Management"))
+        button = site.button("Copy Students To Drop (Tutoring)")
+        site.driver.execute_script("arguments[0].scrollIntoView({block: 'end', behavior: 'instant'});", button)
+        button.click()
+        site.wait(lambda: len(site.driver.find_elements(By.CSS_SELECTOR, ".page-messages .alert")) == 2)
+        assert "No students need to be dropped" in site.find('//*[@role="alert"]').text
+
+        site.driver.execute_script("arguments[0].click()", site.button("Merge Students"))
+        dialog = site.find('//*[@role="dialog"]')
+        # A click on something covered up fails.
+        dialog.find_element(By.CSS_SELECTOR, ".modal-header .btn-close").click()
+        site.wait(lambda: not site.driver.find_elements(By.XPATH, '//*[@role="dialog"]'))
+    finally:
+        site.driver.set_window_size(size["width"], size["height"])

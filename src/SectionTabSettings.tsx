@@ -8,7 +8,7 @@ import Table from "react-bootstrap/Table";
 import Container from "react-bootstrap/Container";
 import Row from "react-bootstrap/Row";
 import CalloutCard from "./CalloutCard";
-import type { Message } from "./MessageContext";
+import { newMessage, type Message } from "./MessageContext";
 import { getSectionStartTime, getSectionEndTime, getSectionDay } from "./models";
 import type { ID, Section } from "./models";
 import InfoTooltip from "./InfoTooltip";
@@ -133,7 +133,7 @@ export default function SectionTabSettings({ section }: Props) {
     }
 
     if (changes.length === 0) {
-      setStatus({ text: "There are no changes to save.", variant: "info" });
+      setStatus(newMessage("There are no changes to save.", "info"));
       return;
     }
 
@@ -146,12 +146,13 @@ export default function SectionTabSettings({ section }: Props) {
     await fetchSectionAPI({ section_id: section.id });
     setSaving(false);
     if (saved.current === changes.length) {
-      setStatus({ text: "Section settings saved.", variant: "success" });
+      setStatus(newMessage("Section settings saved.", "success"));
     } else {
-      setStatus({
-        text: `Saved ${saved.current} of ${changes.length} changes. See the error at the top of the page. The fields now show the saved values.`,
-        variant: "danger",
-      });
+      setStatus(
+        newMessage(
+          `Saved ${saved.current} of ${changes.length} changes. See the error at the top of the page. The fields now show the saved values.`
+        )
+      );
     }
   };
 

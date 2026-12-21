@@ -107,7 +107,7 @@ code {
   position: sticky;
   top: 0;
   height: 0;
-  z-index: 1080; /* above modals (1055) */
+  z-index: 1030; /* below modals (1055) and their backdrop (1050) */
 }
 
 /* Looks like .flash-messages on the server-rendered pages (server/assets/css/flash.css),
@@ -129,7 +129,7 @@ code {
 
 /* The header's menu opens over the messages, so they can't cover "Log out". */
 .navbar-sections .dropdown-menu {
-  z-index: 1081;
+  z-index: 1031;
 }
 
 /* Bootstrap 5 underlines links by default; Bootstrap 4 only did on hover. */

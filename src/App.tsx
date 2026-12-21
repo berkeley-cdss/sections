@@ -17,7 +17,7 @@ import HistoryPage from "./HistoryPage";
 import MainPage from "./MainPage";
 
 import "bootstrap/dist/css/bootstrap.css";
-import MessageContext, { type Message, type MessageVariant } from "./MessageContext";
+import MessageContext, { newMessage, type Message, type MessageVariant } from "./MessageContext";
 import Messages from "./Messages";
 import type { ID, Section, State } from "./models";
 import nullThrows from "./nullThrows";
@@ -39,8 +39,9 @@ export default function App(): React.ReactNode {
   const [messages, setMessages] = useState<Array<Message>>([]);
 
   const pushMessage = useCallback(
-    (text: string, variant: MessageVariant = "danger") =>
-      setMessages((currMessages) => currMessages.concat([{ text, variant }])),
+    (text: string, variant?: MessageVariant) =>
+      // Newest first, so a new one is in view even if there are too many to fit.
+      setMessages((currMessages) => [newMessage(text, variant), ...currMessages]),
     []
   );
 
