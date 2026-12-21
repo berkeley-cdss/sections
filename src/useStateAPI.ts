@@ -3,7 +3,9 @@ import type { State } from "./models";
 import StateContext from "./StateContext";
 import useAPI from "./useAPI";
 
-export type StateWithCustom = State & { custom: { [key: string]: string | null | undefined } };
+// What each method puts in custom varies, so callers type it.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type StateWithCustom = State & { custom: any };
 
 type Callback = (state: StateWithCustom) => unknown;
 

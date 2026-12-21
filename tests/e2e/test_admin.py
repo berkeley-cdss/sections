@@ -66,9 +66,21 @@ def test_admin_syncs_students_with_bcourses(site, database):
     assert students(database) == {"jimmyxu@example.com", "dropped@example.com"}
 
     site.click("Sync", dialog)
-    site.wait(lambda: site.has_text("Added 2 students and removed 1. "
-                                    "Updated 1 emails: jimmyxu@example.com → jx@berkeley.edu."))
+    # The result stays in the dialog, since it can list many students.
+    site.wait(lambda: "Added 2 and removed 1 students, and updated 1 emails." in dialog.text)
+    assert "This will add" not in dialog.text
+    site.find('.//summary[.="Emails updated (1)"]', dialog).click()
+    site.wait(lambda: "jimmyxu@example.com → jx@berkeley.edu" in dialog.text)
+    site.find('.//*[contains(@class, "modal-footer")]/button[normalize-space()="Close"]', dialog).click()
+    site.wait(lambda: not site.driver.find_elements(By.XPATH, '//*[@role="dialog"]'))
     assert students(database) == {"jx@berkeley.edu", "sharon@berkeley.edu", "angelaz8@berkeley.edu"}
+
+    # Closing the dialog doesn't lose the result.
+    site.click("Sync bCourses Students")
+    dialog = site.find('//*[@role="dialog"]')
+    site.wait(lambda: "This course's students already match bCourses." in dialog.text)
+    site.find('.//summary[.="Your last sync"]', dialog).click()
+    site.wait(lambda: "Added 2 and removed 1 students, and updated 1 emails." in dialog.text)
     with database() as session:
         assert [user.email for user in session.get(Section, LAB_ID).students] == ["jx@berkeley.edu"]
 
@@ -235,6 +247,19 @@ def test_messages_do_not_cover_the_header(site):
     site.wait(lambda: OFFERING not in site.driver.current_url)
 
 
+def test_a_failed_sync_check_shows_why_in_the_dialog(site):
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    site.click("Roster Management", site.find('//*[@role="tablist"]'))
+    site.driver.execute_cdp_cmd("Network.enable", {})
+    site.driver.execute_cdp_cmd("Network.setBlockedURLs", {"urls": ["*preview_bcourses_sync*"]})
+    try:
+        site.click("Sync bCourses Students")
+        dialog = site.find('//*[@role="dialog"]')
+        site.wait(lambda: "Couldn't reach Sections." in dialog.text)
+    finally:
+        site.driver.execute_cdp_cmd("Network.setBlockedURLs", {"urls": []})
+
+
 def test_messages_do_not_cover_dialogs_and_the_newest_is_first(site):
     size = site.driver.get_window_size()
     site.visit(f"{OFFERING}/admin", TEACHER)  # sign in before shrinking the window
@@ -257,5 +282,117 @@ def test_messages_do_not_cover_dialogs_and_the_newest_is_first(site):
         # A click on something covered up fails.
         dialog.find_element(By.CSS_SELECTOR, ".modal-header .btn-close").click()
         site.wait(lambda: not site.driver.find_elements(By.XPATH, '//*[@role="dialog"]'))
+    finally:
+        site.driver.set_window_size(size["width"], size["height"])
+
+
+# Holds the answers to an API method's calls until window.release(i, failure), which
+# answers the i-th one, with an error if failure is given.
+HOLD_ANSWERS = """
+    const method = arguments[0], held = [], json = Response.prototype.json;
+    Response.prototype.json = async function () {
+      const data = await json.call(this);
+      if (!this.url.endsWith("/api/" + method)) return data;
+      return new Promise((resolve) => held.push((failure) =>
+        resolve(failure ? {success: false, message: failure} : data)));
+    };
+    window.held = held;
+    window.release = (i, failure) => held[i](failure);
+"""
+
+
+def open_sync_dialog(site):
+    site.button("Sync bCourses Students").click()  # not site.click, which waits for the spinner to go
+    return site.find('//*[@role="dialog"]')
+
+
+def close_dialog(site, dialog):
+    dialog.find_element(By.CSS_SELECTOR, ".modal-header .btn-close").click()
+    site.wait(lambda: not site.driver.find_elements(By.XPATH, '//*[@role="dialog"]'))
+
+
+def test_a_sync_that_finishes_after_leaving_the_page_still_says_so(site):
+    site.visit(f"{OFFERING}/", TEACHER)
+    site.click("Admin")
+    site.click("Roster Management", site.find('//*[@role="tablist"]'))
+    site.driver.execute_script(HOLD_ANSWERS, "sync_bcourses")
+    dialog = open_sync_dialog(site)
+    site.wait(lambda: "This will add" in dialog.text)
+    site.click("Sync", dialog)
+    site.wait(lambda: site.driver.execute_script("return window.held.length") == 1)
+    site.driver.execute_script("history.back()")
+    site.wait(lambda: not site.has_text("Admin Settings"))
+    site.driver.execute_script("window.release(0)")
+    site.wait(lambda: site.has_text("Added 2 students and removed 0."))
+
+
+def test_a_sync_goes_on_while_its_dialog_is_closed(site):
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    site.click("Roster Management", site.find('//*[@role="tablist"]'))
+    site.driver.execute_script(HOLD_ANSWERS, "sync_bcourses")
+    held = "return window.held.length"
+    dialog = open_sync_dialog(site)
+    site.wait(lambda: "This will add 2" in dialog.text)
+    site.click("Sync", dialog)
+    site.wait(lambda: site.driver.execute_script(held) == 1)
+    close_dialog(site, dialog)
+
+    # Reopened before it's done, the dialog is as it was, and shows the result.
+    dialog = open_sync_dialog(site)
+    assert not site.button("Syncing…", dialog).is_enabled()
+    site.driver.execute_script("window.release(0, 'bCourses is down.')")
+    site.wait(lambda: "bCourses is down." in dialog.text)
+    site.click("Sync", dialog)
+    site.wait(lambda: site.driver.execute_script(held) == 2)
+    close_dialog(site, dialog)
+
+    # Closed, the page says it's done, and the dialog has the details.
+    site.driver.execute_script("window.release(1)")
+    site.wait(lambda: site.driver.find_elements(By.CSS_SELECTOR, ".page-messages .alert-success"))
+    assert site.has_text("Open “Sync bCourses Students” for the details.")
+    dialog = open_sync_dialog(site)
+    site.wait(lambda: "Your last sync" in dialog.text)
+
+
+def test_a_sync_check_that_fails_after_closing_is_forgotten(site):
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    site.click("Roster Management", site.find('//*[@role="tablist"]'))
+    site.driver.execute_script(HOLD_ANSWERS, "preview_bcourses_sync")
+    held = "return window.held.length"
+    dialog = open_sync_dialog(site)
+    site.wait(lambda: site.driver.execute_script(held) == 1)
+    close_dialog(site, dialog)
+    site.driver.execute_script("window.release(0, 'The earlier check failed.')")
+
+    dialog = open_sync_dialog(site)
+    site.wait(lambda: site.driver.execute_script(held) == 2)
+    site.driver.execute_script("window.release(1)")
+    site.wait(lambda: "This will add 2" in dialog.text)
+    assert not site.has_text("The earlier check failed.")
+
+
+def test_a_failed_sync_shows_why_next_to_the_button(site):
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    size = site.driver.get_window_size()
+    try:
+        site.driver.set_window_size(1280, 600)
+        site.click("Roster Management", site.find('//*[@role="tablist"]'))
+        site.driver.execute_script(HOLD_ANSWERS, "sync_bcourses")
+        dialog = open_sync_dialog(site)
+        site.wait(lambda: "This will add" in dialog.text)
+        # As tall as with a long list of students open.
+        site.driver.execute_script(
+            "arguments[0].querySelector('.modal-body').style.minHeight = '3000px'", dialog)
+        button = site.button("Sync", dialog)
+        site.driver.execute_script("arguments[0].scrollIntoView({block: 'end', behavior: 'instant'})", button)
+        button.click()
+        site.wait(lambda: site.driver.execute_script("return window.held.length") == 1)
+        site.driver.execute_script("window.release(0, 'bCourses is down.')")
+        alert = site.find('.//*[@role="alert"][contains(., "bCourses is down.")]', dialog)
+        assert site.driver.execute_script("""
+            const box = arguments[0].getBoundingClientRect();
+            return box.top >= 0 && box.bottom <= window.innerHeight;
+        """, alert)
+        assert site.button("Sync", dialog).is_enabled()
     finally:
         site.driver.set_window_size(size["width"], size["height"])

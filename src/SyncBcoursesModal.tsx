@@ -1,4 +1,12 @@
-import { useCallback, useContext, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import Alert from "react-bootstrap/Alert";
 import Button from "react-bootstrap/Button";
 import Modal from "react-bootstrap/Modal";
 import Spinner from "react-bootstrap/Spinner";
@@ -11,7 +19,8 @@ type Props = {
   onClose: () => void;
 };
 
-type Preview = {
+// What a sync would change, or did.
+type Changes = {
   added: Array<string>;
   removed: Array<string>;
   updated: Array<string>;
@@ -23,17 +32,19 @@ type Preview = {
 function EmailList({
   title,
   emails,
+  open = false,
 }: {
   title: string;
   emails: Array<string>;
+  open?: boolean;
 }) {
   if (emails.length === 0) {
     return null;
   }
   return (
-    <details className="mb-2">
+    <details className="mb-2" open={open}>
       <summary>{title}</summary>
-      <ul className="mb-0">
+      <ul className="mb-0 text-break">
         {emails.map((email, i) => (
           // Names, unlike emails, can repeat.
           <li key={`${i}-${email}`}>{email}</li>
@@ -43,34 +54,197 @@ function EmailList({
   );
 }
 
+function ChangeLists({ changes, done }: { changes: Changes; done: boolean }) {
+  const { added, removed, updated, conflicts, skipped, no_email } = changes;
+  const wont = done ? "weren\u2019t" : "won\u2019t be";
+  return (
+    <>
+      <EmailList
+        title={`Students ${done ? "added" : "to add"} (${added.length})`}
+        emails={added}
+      />
+      <EmailList
+        title={`Students ${done ? "removed" : "to remove"} (${removed.length})`}
+        emails={removed}
+      />
+      <EmailList
+        title={`Emails ${done ? "updated" : "to update"} (${updated.length})`}
+        emails={updated}
+      />
+      {conflicts.length > 0 && (
+        <>
+          <p className="mt-3 mb-1">
+            {conflicts.length} students&rsquo; emails {wont} updated, because
+            their new email on bCourses already belongs to someone else in
+            Sections. Each one says what to do.
+          </p>
+          {/* Open once they're what's left to do. */}
+          <EmailList
+            title={`Emails not updated (${conflicts.length})`}
+            emails={conflicts}
+            open={done}
+          />
+        </>
+      )}
+      {skipped.length > 0 && (
+        <>
+          <p className="mt-3 mb-1">
+            {skipped.length} students on the bCourses roster {wont} added. Their
+            email already belongs to someone in Sections with a different
+            bCourses account, so Sections can&rsquo;t tell whether they&rsquo;re
+            the same person. Contact the Sections maintainers to sort these out.
+          </p>
+          <EmailList
+            title={`Students not added (${skipped.length})`}
+            emails={skipped}
+          />
+        </>
+      )}
+      {no_email.length > 0 && (
+        <>
+          <p className="mt-3 mb-1">
+            {no_email.length} students on the bCourses roster {wont} added
+            because bCourses didn&rsquo;t share their email, which Sections
+            needs for everyone. This is usually because they haven&rsquo;t
+            accepted their bCourses invitation yet; sync again once they have.
+          </p>
+          <EmailList
+            title={`Students without an email (${no_email.length})`}
+            emails={no_email}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+const summary = ({ added, removed, updated }: Changes) =>
+  `Added ${added.length} and removed ${removed.length} students, and updated ${updated.length} emails.`;
+
+// The dialog may have been scrolled down its lists, which the result replaces.
+const showFromTop = (result: HTMLElement | null) =>
+  result?.closest(".modal")?.scrollTo({ top: 0, behavior: "instant" });
+
+const scrollIntoView = (error: HTMLElement | null) =>
+  error?.scrollIntoView({ block: "nearest", behavior: "instant" });
+
+// Where the dialog is when an answer arrives: a sync goes on after the dialog
+// is closed, and after leaving the page it's on.
+type Place = "open" | "closed" | "gone";
+
 export default function SyncBcoursesModal({ show, onClose }: Props) {
-  const { pushMessage } = useContext(MessageContext);
-  const [preview, setPreview] = useState<Preview | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [syncing, setSyncing] = useState(false);
+  // Errors are shown in the open dialog. If it isn't open, a sync's go to the
+  // page, and a check's don't matter: opening the dialog checks again.
+  const { pushMessage: pushPageMessage } = useContext(MessageContext);
+  const [error, setError] = useState<string | null>(null);
+  const place = useRef<Place>("closed");
+  const syncing = useRef(false);
+  useEffect(() => {
+    place.current = show ? "open" : "closed";
+    return () => {
+      place.current = "gone";
+    };
+  }, [show]);
+
+  const dialogMessages = useMemo(
+    () => ({
+      pushMessage: (text: string) => {
+        if (place.current === "open") {
+          setError(text);
+        } else if (syncing.current) {
+          pushPageMessage(text);
+        }
+      },
+    }),
+    [pushPageMessage],
+  );
+  const onSyncing = useCallback((value: boolean) => {
+    syncing.current = value;
+  }, []);
+  // The result is shown in the dialog, which keeps it. If the dialog isn't
+  // open, the page says the sync is done, in full if the dialog is gone.
+  const onSynced = useCallback(
+    (changes: Changes, message: string) => {
+      if (place.current === "closed") {
+        pushPageMessage(
+          `${summary(changes)} Open \u201cSync bCourses Students\u201d for the details.`,
+          "success",
+        );
+      } else if (place.current === "gone") {
+        pushPageMessage(message, "success");
+      }
+    },
+    [pushPageMessage],
+  );
+
+  return (
+    <MessageContext.Provider value={dialogMessages}>
+      <SyncBcoursesDialog
+        show={show}
+        onClose={onClose}
+        error={error}
+        clearError={() => setError(null)}
+        onSyncing={onSyncing}
+        onSynced={onSynced}
+      />
+    </MessageContext.Provider>
+  );
+}
+
+function SyncBcoursesDialog({
+  show,
+  onClose,
+  error,
+  clearError,
+  onSyncing,
+  onSynced,
+}: Props & {
+  error: string | null;
+  clearError: () => void;
+  onSyncing: (syncing: boolean) => void;
+  onSynced: (changes: Changes, message: string) => void;
+}) {
+  // One request at a time, even if the dialog is closed and reopened, so an
+  // answer is always to the latest one.
+  const [request, setRequest] = useState<"check" | "sync" | null>(null);
+  const [preview, setPreview] = useState<Changes | null>(null);
+  // The last sync's, kept so that closing the dialog doesn't lose it.
+  const [result, setResult] = useState<Changes | null>(null);
+  // Whether to show the result instead of the preview.
+  const [synced, setSynced] = useState(false);
 
   const fetchPreview = useAPI("preview_bcourses_sync", setPreview);
   const sync = useStateAPI(
     "sync_bcourses",
     useCallback(
-      ({ custom }: { custom: { message?: string | null } }) =>
-        pushMessage(custom.message ?? "Synced.", "success"),
-      [pushMessage],
+      ({ custom }: { custom: { changes: Changes; message: string } }) => {
+        setResult(custom.changes);
+        setSynced(true);
+        onSynced(custom.changes, custom.message);
+      },
+      [onSynced],
     ),
   );
 
-  const loadPreview = () => {
+  const onShow = async () => {
+    if (request != null) {
+      return; // Still going since the dialog was last open.
+    }
+    clearError();
+    setSynced(false);
     setPreview(null);
-    setLoading(true);
-    // A failure shows its error at the top of the page.
-    fetchPreview().finally(() => setLoading(false));
+    setRequest("check");
+    await fetchPreview();
+    setRequest(null);
   };
 
   const onSync = async () => {
-    setSyncing(true);
+    clearError();
+    setRequest("sync");
+    onSyncing(true);
     await sync();
-    setSyncing(false);
-    onClose();
+    onSyncing(false);
+    setRequest(null);
   };
 
   const unchanged =
@@ -80,103 +254,74 @@ export default function SyncBcoursesModal({ show, onClose }: Props) {
     preview.updated.length === 0;
 
   return (
-    <Modal show={show} onShow={loadPreview} onHide={onClose}>
+    <Modal show={show} onShow={onShow} onHide={onClose}>
       <Modal.Header closeButton>
         <Modal.Title>Sync bCourses Students</Modal.Title>
       </Modal.Header>
       <Modal.Body>
-        <p>
-          Makes this course&rsquo;s students match its bCourses roster,
-          including students who haven&rsquo;t accepted their invitation yet.
-          Students no longer on the roster are removed from the course and its
-          sections; their attendance records are kept. Students whose email has
-          changed on bCourses get their new email. Staff aren&rsquo;t changed.
-          This may take a minute to load.
-        </p>
-        {loading ? (
-          <div role="status" aria-live="polite">
-            <Spinner animation="border" size="sm" className="me-2" />
-            Checking bCourses&hellip;
+        {synced && result != null ? (
+          <div ref={showFromTop}>
+            <Alert variant="success">{summary(result)}</Alert>
+            <ChangeLists changes={result} done />
           </div>
-        ) : preview == null ? (
-          <p className="mb-0">
-            Couldn&rsquo;t check bCourses. See the error at the top of the page.
-          </p>
         ) : (
           <>
             <p>
-              {unchanged
-                ? "This course's students already match bCourses."
-                : `This will add ${preview.added.length} and remove ${preview.removed.length} students, and update ${preview.updated.length} emails.`}
+              Makes this course&rsquo;s students match its bCourses roster,
+              including students who haven&rsquo;t accepted their invitation
+              yet. Students no longer on the roster are removed from the course
+              and its sections; their attendance records are kept. Students
+              whose email has changed on bCourses get their new email. Staff
+              aren&rsquo;t changed. This may take a minute to load.
             </p>
-            <EmailList
-              title={`Students to add (${preview.added.length})`}
-              emails={preview.added}
-            />
-            <EmailList
-              title={`Students to remove (${preview.removed.length})`}
-              emails={preview.removed}
-            />
-            <EmailList
-              title={`Emails to update (${preview.updated.length})`}
-              emails={preview.updated}
-            />
-            {preview.conflicts.length > 0 && (
+            {request === "check" ? (
+              <div role="status" aria-live="polite">
+                <Spinner animation="border" size="sm" className="me-2" />
+                Checking bCourses&hellip;
+              </div>
+            ) : preview == null ? (
+              <p className="mb-0">Couldn&rsquo;t check bCourses.</p>
+            ) : (
               <>
-                <p className="mt-3 mb-1">
-                  {preview.conflicts.length} students&rsquo; emails won&rsquo;t
-                  be updated, because their new email on bCourses already
-                  belongs to someone else in Sections. Each one says what to do.
+                <p>
+                  {unchanged
+                    ? "This course's students already match bCourses."
+                    : `This will add ${preview.added.length} and remove ${preview.removed.length} students, and update ${preview.updated.length} emails.`}
                 </p>
-                <EmailList
-                  title={`Emails not updated (${preview.conflicts.length})`}
-                  emails={preview.conflicts}
-                />
+                <ChangeLists changes={preview} done={false} />
               </>
             )}
-            {preview.skipped.length > 0 && (
-              <>
-                <p className="mt-3 mb-1">
-                  {preview.skipped.length} students on the bCourses roster
-                  won&rsquo;t be added. Their email already belongs to someone
-                  in Sections with a different bCourses account, so Sections
-                  can&rsquo;t tell whether they&rsquo;re the same person.
-                  Contact the Sections maintainers to sort these out.
-                </p>
-                <EmailList
-                  title={`Students not added (${preview.skipped.length})`}
-                  emails={preview.skipped}
-                />
-              </>
-            )}
-            {preview.no_email.length > 0 && (
-              <>
-                <p className="mt-3 mb-1">
-                  {preview.no_email.length} students on the bCourses roster
-                  won&rsquo;t be added because bCourses didn&rsquo;t share their
-                  email, which Sections needs for everyone. This is usually because
-                  they haven&rsquo;t accepted their bCourses invitation yet; sync
-                  again once they have.
-                </p>
-                <EmailList
-                  title={`Students without an email (${preview.no_email.length})`}
-                  emails={preview.no_email}
-                />
-              </>
+            {result != null && (
+              <details className="mt-3 pt-3 border-top">
+                <summary>Your last sync</summary>
+                <p className="mt-2">{summary(result)}</p>
+                <ChangeLists changes={result} done />
+              </details>
             )}
           </>
         )}
       </Modal.Body>
+      {/* Next to the Sync button, to be in view after it's clicked however long
+          the lists above are. */}
+      {error != null && (
+        <div className="px-3" ref={scrollIntoView}>
+          <Alert variant="danger">{error}</Alert>
+        </div>
+      )}
       <Modal.Footer>
-        <Button variant="secondary" onClick={onClose}>
-          Cancel
-        </Button>
+        {!synced && (
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+        )}
         <Button
-          variant="danger"
-          onClick={onSync}
-          disabled={preview == null || unchanged || syncing}
+          variant={synced ? "primary" : "danger"}
+          onClick={synced ? onClose : onSync}
+          disabled={
+            !synced && (preview == null || unchanged || request != null)
+          }
         >
-          {syncing ? "Syncing…" : "Sync"}
+          {synced ? "Close" : request === "sync" ? "Syncing\u2026" : "Sync"}
         </Button>
       </Modal.Footer>
     </Modal>
