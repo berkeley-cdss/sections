@@ -1,11 +1,19 @@
 import { useCallback, useContext } from "react";
 import COURSE_BASE from "./coursePath";
-import post, { RequestError } from "./post";
+import post, { RequestError, type APIResponse } from "./post";
 import MessageContext from "./MessageContext";
 
+// Handles the server refusing a request. Returns whether it did; if not, the
+// server's message is shown.
+export type FailureHandler = (resp: APIResponse, args: { [key: string]: unknown }) => boolean;
+
 // The server's JSON response for each API method varies, so callers type it.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export default function useAPI(method: string, callback?: ((data: any) => unknown) | null) {
+export default function useAPI(
+  method: string,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  callback?: ((data: any) => unknown) | null,
+  onFailure?: FailureHandler
+) {
   const { pushMessage } = useContext(MessageContext);
 
   return useCallback(
@@ -19,6 +27,9 @@ export default function useAPI(method: string, callback?: ((data: any) => unknow
         return;
       }
       if (!resp.success) {
+        if (onFailure?.(resp, args)) {
+          return;
+        }
         pushMessage(resp.message ?? "Unknown error.");
         return;
       }
@@ -30,6 +41,6 @@ export default function useAPI(method: string, callback?: ((data: any) => unknow
         pushMessage("Your request went through, but this page couldn't show the result. Reload the page.");
       }
     },
-    [method, callback, pushMessage]
+    [method, callback, onFailure, pushMessage]
   );
 }

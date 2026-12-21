@@ -14,6 +14,7 @@ import Row from "react-bootstrap/Row";
 import ReactMarkdown from "react-markdown";
 import { Navigate } from "react-router-dom";
 import ApiKeysTab from "./ApiKeysTab";
+import ConfirmSettingModal from "./ConfirmSettingModal";
 import ImportSectionsModal from "./ImportSectionsModal";
 import ImportEnrollmentModal from "./ImportEnrollmentModal";
 import type { CourseConfig } from "./models";
@@ -34,21 +35,34 @@ type ConfigKey = Exclude<keyof CourseConfig, "message" | "staffUrl" | "rejoinBlo
 // semester. MAX_REJOIN_BLOCK_HOURS in server/state.py too.
 const MAX_REJOIN_BLOCK_HOURS = 16 * 7 * 24;
 
+type Setting = {
+  label: string;
+  // More about the setting, in smaller text under its label.
+  help?: string;
+  configKey: ConfigKey;
+  dbKey: string;
+};
+
 type SettingsTab = {
   eventKey: string;
   title: string;
-  settings: Array<{
-    label: string;
-    configKey: ConfigKey;
-    dbKey: string;
-  }>;
+  // Whether the course uses this type of section.
+  showKey: "showLab" | "showDiscussion" | "showTutoring";
+  settings: Array<Setting>;
 };
 
 const TABS: Array<SettingsTab> = [
   {
     eventKey: "lab",
     title: "Lab",
+    showKey: "showLab",
     settings: [
+      {
+        label: "Does this course have lab sections?",
+        help: "Turning this off removes “Lab” from the nav bar and turns off the settings below that let students and tutors join, leave or change lab sections. Turning it on again doesn't turn those back on.",
+        configKey: "showLab",
+        dbKey: "show_lab",
+      },
       {
         label: "Should students be able to enroll in lab sections?",
         configKey: "canStudentsJoinLab",
@@ -79,7 +93,14 @@ const TABS: Array<SettingsTab> = [
   {
     eventKey: "disc",
     title: "Discussion",
+    showKey: "showDiscussion",
     settings: [
+      {
+        label: "Does this course have discussion sections?",
+        help: "Turning this off removes “Discussion” from the nav bar and turns off the settings below that let students and tutors join, leave or change discussion sections. Turning it on again doesn't turn those back on.",
+        configKey: "showDiscussion",
+        dbKey: "show_disc",
+      },
       {
         label: "Should students be able to enroll in discussion sections?",
         configKey: "canStudentsJoinDiscussion",
@@ -110,7 +131,14 @@ const TABS: Array<SettingsTab> = [
   {
     eventKey: "tutoring",
     title: "Tutoring",
+    showKey: "showTutoring",
     settings: [
+      {
+        label: "Does this course have tutoring sections?",
+        help: "Turning this off removes “Tutoring” from the nav bar and turns off the settings below that let students and tutors join, leave or change tutoring sections. Turning it on again doesn't turn those back on.",
+        configKey: "showTutoring",
+        dbKey: "show_tutoring",
+      },
       {
         label: "Should students be able to enroll in tutoring sections?",
         configKey: "canStudentsJoinTutoring",
@@ -243,6 +271,47 @@ export default function AdminPage(): React.ReactNode {
     }
   };
 
+  // A setting being turned on for a section type that's off, until the admin
+  // confirms. Kept while the dialog closes, so its text doesn't vanish first.
+  const [settingToConfirm, setSettingToConfirm] = useState<{ tab: SettingsTab; setting: Setting } | null>(null);
+  const [showConfirmSetting, setShowConfirmSetting] = useState(false);
+
+  const askToConfirm = (tab: SettingsTab, setting: Setting) => {
+    setSettingToConfirm({ tab, setting });
+    setShowConfirmSetting(true);
+  };
+
+  const refreshState = useAPI("refresh_state");
+  const updatePermission = useAPI("update_config", null, (resp, args) => {
+    if (resp.code !== "confirm_unavailable") {
+      return false;
+    }
+    // This page is out of date: the type was turned off since it loaded, e.g.
+    // by another admin. Show the current settings, then ask: asking first, the
+    // refresh could finish after the confirmed change and undo it on the page.
+    refreshState().then(() => {
+      for (const tab of TABS) {
+        const setting = tab.settings.find(({ dbKey }) => dbKey in args);
+        if (setting != null) {
+          askToConfirm(tab, setting);
+        }
+      }
+    });
+    return true;
+  });
+
+  const changeSetting = (tab: SettingsTab, setting: Setting, value: boolean) => {
+    // The "can" settings let people change sections. Turning the type off turned them off.
+    if (value && setting.configKey.startsWith("can")) {
+      if (config[tab.showKey]) {
+        return updatePermission({ [setting.dbKey]: true });
+      }
+      askToConfirm(tab, setting);
+      return;
+    }
+    return updateConfig({ [setting.dbKey]: value });
+  };
+
   const renderTabContent = (tab: SettingsTab) => (
     <Table striped hover>
       <thead>
@@ -254,13 +323,20 @@ export default function AdminPage(): React.ReactNode {
       <tbody>
         {tab.settings.map((setting, index) => (
           <tr key={index}>
-            <td>{setting.label}</td>
+            <td>
+              <span id={`${setting.dbKey}-label`}>{setting.label}</span>
+              {setting.help != null ? (
+                <div id={`${setting.dbKey}-help`} className="form-text">
+                  {setting.help}
+                </div>
+              ) : null}
+            </td>
             <td>
               <ToggleSwitch
-                defaultChecked={config[setting.configKey]}
-                onChange={(value) => {
-                  updateConfig({ [setting.dbKey]: value });
-                }}
+                checked={config[setting.configKey]}
+                labelledBy={`${setting.dbKey}-label`}
+                describedBy={setting.help != null ? `${setting.dbKey}-help` : undefined}
+                onChange={(value) => changeSetting(tab, setting, value)}
               />
             </td>
           </tr>
@@ -479,6 +555,18 @@ export default function AdminPage(): React.ReactNode {
           </Tabs>
         </Col>
       </Row>
+      <ConfirmSettingModal
+        show={showConfirmSetting}
+        sectionType={settingToConfirm?.tab.title ?? ""}
+        label={settingToConfirm?.setting.label.trim() ?? ""}
+        onConfirm={() => {
+          if (settingToConfirm != null) {
+            updateConfig({ [settingToConfirm.setting.dbKey]: true, confirm_unavailable: true });
+          }
+          setShowConfirmSetting(false);
+        }}
+        onClose={() => setShowConfirmSetting(false)}
+      />
       <ImportSectionsModal
         show={showImportSectionsModal}
         onClose={() => setShowImportSectionsModal(false)}

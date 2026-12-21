@@ -146,15 +146,21 @@ function CourseApp({ messages, setMessages }: CourseAppProps): React.ReactNode {
                   Staff
                 </Nav.Link>
               )}
-              <Link to="/lab" className="nav-link active">
-                Lab
-              </Link>
-              <Link to="/disc" className="nav-link active">
-                Discussion
-              </Link>
-              <Link to="/tutoring" className="nav-link active">
-                Tutoring
-              </Link>
+              {state.config.showLab && (
+                <Link to="/lab" className="nav-link active">
+                  Lab
+                </Link>
+              )}
+              {state.config.showDiscussion && (
+                <Link to="/disc" className="nav-link active">
+                  Discussion
+                </Link>
+              )}
+              {state.config.showTutoring && (
+                <Link to="/tutoring" className="nav-link active">
+                  Tutoring
+                </Link>
+              )}
               {state.currentUser?.isAdmin === true && (
                 <Link to="/admin" className="nav-link active">
                   Admin

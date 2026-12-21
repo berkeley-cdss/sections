@@ -1,7 +1,9 @@
-type APIResponse = {
+export type APIResponse = {
   success: boolean;
   data?: unknown;
   message?: string;
+  // Which failure it was, for those a page handles itself.
+  code?: string;
 };
 
 function timeoutPromise<T>(ms: number, promise: Promise<T>): Promise<T> {

@@ -121,8 +121,31 @@ def get_config() -> CourseConfig:
 
 # The CourseConfig columns update_config may change: not its id or course.
 CONFIG_TOGGLES = {column.name for column in CourseConfig.__table__.columns
-                  if column.name.startswith(("can_", "block_rejoin_"))}
+                  if column.name.startswith(("show_", "can_", "block_rejoin_"))}
 CONFIG_SETTINGS = CONFIG_TOGGLES | {"message", "staff_url", "rejoin_block_hours"}
+
+# Each section type's on/off setting, and the settings that let students and
+# tutors change who is in its sections. Turning the type off turns those off.
+SECTION_TYPE_PERMISSIONS = {
+    f"show_{kind}": [f"can_students_join_{kind}", f"can_students_change_{kind}",
+                     f"can_tutors_change_{kind}", f"can_tutors_reassign_{kind}"]
+    for kind in ("lab", "disc", "tutoring")
+}
+SECTION_TYPE_NAMES = {"show_lab": "Lab", "show_disc": "Discussion", "show_tutoring": "Tutoring"}
+
+
+class ConfirmUnavailable(Failure):
+    """update_config would let people change sections of a type that's off, and
+    the request didn't say that's intended. Its code has the Admin page ask."""
+    code = "confirm_unavailable"
+
+
+def failure_response(failure: Failure):
+    body = {"success": False, "message": str(failure)}
+    if isinstance(failure, ConfirmUnavailable):
+        body["code"] = failure.code
+    return jsonify(body)
+
 
 # Each section type's setting to keep students staff remove from joining that
 # type again on their own.
@@ -447,10 +470,10 @@ def create_state_client(app: flask.Flask):
             try:
                 result = call_checked(handler, args)
                 if isinstance(result, Failure):
-                    return jsonify({"success": False, "message": str(result)})
+                    return failure_response(result)
                 return jsonify({"success": True, "data": result})
             except Failure as failure:
-                return jsonify({"success": False, "message": str(failure)})
+                return failure_response(failure)
 
         bp.add_url_rule(
             f"/api/{handler.__name__}", handler.__name__, wrapped, methods=["POST"]
@@ -481,7 +504,7 @@ def create_state_client(app: flask.Flask):
             try:
                 return jsonify({"success": True, "data": handler(**args)})
             except Failure as failure:
-                return jsonify({"success": False, "message": str(failure)})
+                return failure_response(failure)
 
         bp.add_url_rule(
             f"/api/sudo/{handler.__name__}",
@@ -524,8 +547,13 @@ def create_state_client(app: flask.Flask):
             "currentUser": None,
             "course": get_course_name(),
             "termStart": term_start(g.offering.start_at),
-            # Signed out, only what the sign-in page shows.
-            "config": {"message": config.message if config else ""},
+            # Signed out, only what the sign-in page and its nav bar show.
+            "config": {
+                "message": config.message if config else "",
+                "showLab": config.show_lab if config else True,
+                "showDiscussion": config.show_disc if config else True,
+                "showTutoring": config.show_tutoring if config else True,
+            },
             "serviceAccountEmail": None,
             # Section type: when the student may join it on their own again.
             "rejoinBlockedUntil": {},
@@ -958,8 +986,12 @@ def create_state_client(app: flask.Flask):
 
     @api
     @admin_required
-    def update_config(**kwargs):
-        config = get_config()
+    def update_config(confirm_unavailable: bool = False, **kwargs):
+        # Locked until the commit below, so a section type can't be turned off
+        # between checking that it's on and saving.
+        config = CourseConfig.query.filter_by(course=get_course()).with_for_update().populate_existing().one()
+        if not isinstance(confirm_unavailable, bool):
+            raise Failure("confirm_unavailable must be true or false.")
         unknown = set(kwargs) - CONFIG_SETTINGS
         if unknown:
             raise Failure(f"Unknown setting: {', '.join(sorted(unknown))}")
@@ -976,6 +1008,24 @@ def create_state_client(app: flask.Flask):
         check_fits("The welcome message", kwargs.get("message"), CourseConfig.message)
         if "staff_url" in kwargs:
             kwargs["staff_url"] = clean_url("The staff page URL", kwargs["staff_url"], CourseConfig.staff_url)
+        # Turning a section type off also stops people changing its sections. An
+        # admin can still turn those settings on while it's off, if they confirm,
+        # and turning the type on again leaves them as they are.
+        for setting, permissions in SECTION_TYPE_PERMISSIONS.items():
+            was_on = getattr(config, setting)
+            if not kwargs.get(setting, was_on) and not confirm_unavailable:
+                # One that was confirmed before, and is still on, needn't be again.
+                turned_on = [permission for permission in permissions
+                             if kwargs.get(permission) and (was_on or not getattr(config, permission))]
+                if turned_on:
+                    raise ConfirmUnavailable(
+                        f"{SECTION_TYPE_NAMES[setting]} sections are turned off for this course. To turn on "
+                        f"{', '.join(turned_on)} anyway, send confirm_unavailable: true.")
+            # Not if it was off already (a stale page, a script): that would undo
+            # what an admin has confirmed since.
+            if was_on and kwargs.get(setting) is False:
+                for permission in permissions:
+                    kwargs.setdefault(permission, False)
         for key, value in kwargs.items():
             setattr(config, key, value)
         # Turning a type's setting off lets the students waiting to join it in
