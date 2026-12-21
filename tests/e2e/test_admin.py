@@ -311,7 +311,11 @@ def close_dialog(site, dialog):
     site.wait(lambda: not site.driver.find_elements(By.XPATH, '//*[@role="dialog"]'))
 
 
-def test_a_sync_that_finishes_after_leaving_the_page_still_says_so(site):
+def test_a_sync_that_finishes_after_leaving_the_page_still_says_so(site, database):
+    # Has the student's new email on another bCourses account, so it can't be updated.
+    with database() as session:
+        session.add(User(email="jx@berkeley.edu", name="Someone Else", canvas_id="999"))
+        session.commit()
     site.visit(f"{OFFERING}/", TEACHER)
     site.click("Admin")
     site.click("Roster Management", site.find('//*[@role="tablist"]'))
@@ -323,7 +327,35 @@ def test_a_sync_that_finishes_after_leaving_the_page_still_says_so(site):
     site.driver.execute_script("history.back()")
     site.wait(lambda: not site.has_text("Admin Settings"))
     site.driver.execute_script("window.release(0)")
-    site.wait(lambda: site.has_text("Added 2 students and removed 0."))
+    site.wait(lambda: site.has_text("Added 2 and removed 0 students, and updated 0 emails. 1 emails weren’t updated."))
+
+    # The details are still there on coming back.
+    site.click("Admin")
+    site.click("Roster Management", site.find('//*[@role="tablist"]'))
+    dialog = open_sync_dialog(site)
+    site.find('.//summary[.="Your last sync"]', dialog).click()
+    site.wait(lambda: "Contact the Sections maintainers" in dialog.text)
+
+
+def test_the_sync_dialog_knows_a_sync_is_running_after_leaving_and_coming_back(site):
+    site.visit(f"{OFFERING}/", TEACHER)
+    site.click("Admin")
+    site.click("Roster Management", site.find('//*[@role="tablist"]'))
+    site.driver.execute_script(HOLD_ANSWERS, "sync_bcourses")
+    dialog = open_sync_dialog(site)
+    site.wait(lambda: "This will add" in dialog.text)
+    site.click("Sync", dialog)
+    site.wait(lambda: site.driver.execute_script("return window.held.length") == 1)
+    site.driver.execute_script("history.back()")
+    # Leaving the page closes the dialog.
+    site.wait(lambda: not site.driver.find_elements(By.XPATH, '//*[@role="dialog"]'))
+
+    site.click("Admin")
+    site.click("Roster Management", site.find('//*[@role="tablist"]'))
+    dialog = open_sync_dialog(site)
+    assert not site.button("Syncing…", dialog).is_enabled()
+    site.driver.execute_script("window.release(0)")
+    site.wait(lambda: "Added 2 and removed 0 students, and updated 1 emails." in dialog.text)
 
 
 def test_a_sync_goes_on_while_its_dialog_is_closed(site):
@@ -349,7 +381,7 @@ def test_a_sync_goes_on_while_its_dialog_is_closed(site):
     # Closed, the page says it's done, and the dialog has the details.
     site.driver.execute_script("window.release(1)")
     site.wait(lambda: site.driver.find_elements(By.CSS_SELECTOR, ".page-messages .alert-success"))
-    assert site.has_text("Open “Sync bCourses Students” for the details.")
+    assert site.has_text("For the details, open “Sync bCourses Students” on the Admin page.")
     dialog = open_sync_dialog(site)
     site.wait(lambda: "Your last sync" in dialog.text)
 

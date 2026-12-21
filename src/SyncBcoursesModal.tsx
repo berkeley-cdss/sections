@@ -20,7 +20,7 @@ type Props = {
 };
 
 // What a sync would change, or did.
-type Changes = {
+type SyncChanges = {
   added: Array<string>;
   removed: Array<string>;
   updated: Array<string>;
@@ -54,7 +54,13 @@ function EmailList({
   );
 }
 
-function ChangeLists({ changes, done }: { changes: Changes; done: boolean }) {
+function ChangeLists({
+  changes,
+  done,
+}: {
+  changes: SyncChanges;
+  done: boolean;
+}) {
   const { added, removed, updated, conflicts, skipped, no_email } = changes;
   const wont = done ? "weren\u2019t" : "won\u2019t be";
   return (
@@ -118,7 +124,7 @@ function ChangeLists({ changes, done }: { changes: Changes; done: boolean }) {
   );
 }
 
-const summary = ({ added, removed, updated }: Changes) =>
+const summary = ({ added, removed, updated }: SyncChanges) =>
   `Added ${added.length} and removed ${removed.length} students, and updated ${updated.length} emails.`;
 
 // The dialog may have been scrolled down its lists, which the result replaces.
@@ -128,28 +134,31 @@ const showFromTop = (result: HTMLElement | null) =>
 const scrollIntoView = (error: HTMLElement | null) =>
   error?.scrollIntoView({ block: "nearest", behavior: "instant" });
 
-// Where the dialog is when an answer arrives: a sync goes on after the dialog
-// is closed, and after leaving the page it's on.
-type Place = "open" | "closed" | "gone";
+// For the page's message, which doesn't list who was left out.
+const leftOut = ({ conflicts, skipped, no_email }: SyncChanges) => {
+  const students = skipped.length + no_email.length;
+  return (
+    (students > 0 ? ` ${students} students weren’t added.` : "") +
+    (conflicts.length > 0 ? ` ${conflicts.length} emails weren’t updated.` : "")
+  );
+};
 
+// Rendered above the pages, so it lasts as long as the app (ShowSyncContext).
 export default function SyncBcoursesModal({ show, onClose }: Props) {
   // Errors are shown in the open dialog. If it isn't open, a sync's go to the
   // page, and a check's don't matter: opening the dialog checks again.
   const { pushMessage: pushPageMessage } = useContext(MessageContext);
   const [error, setError] = useState<string | null>(null);
-  const place = useRef<Place>("closed");
+  const open = useRef(false);
   const syncing = useRef(false);
   useEffect(() => {
-    place.current = show ? "open" : "closed";
-    return () => {
-      place.current = "gone";
-    };
+    open.current = show;
   }, [show]);
 
   const dialogMessages = useMemo(
     () => ({
       pushMessage: (text: string) => {
-        if (place.current === "open") {
+        if (open.current) {
           setError(text);
         } else if (syncing.current) {
           pushPageMessage(text);
@@ -161,17 +170,15 @@ export default function SyncBcoursesModal({ show, onClose }: Props) {
   const onSyncing = useCallback((value: boolean) => {
     syncing.current = value;
   }, []);
-  // The result is shown in the dialog, which keeps it. If the dialog isn't
-  // open, the page says the sync is done, in full if the dialog is gone.
+  // The dialog shows the result. If it isn't open, a message on whichever page
+  // the admin is on says the sync is done.
   const onSynced = useCallback(
-    (changes: Changes, message: string) => {
-      if (place.current === "closed") {
+    (changes: SyncChanges) => {
+      if (!open.current) {
         pushPageMessage(
-          `${summary(changes)} Open \u201cSync bCourses Students\u201d for the details.`,
+          `${summary(changes)}${leftOut(changes)} For the details, open “Sync bCourses Students” on the Admin page.`,
           "success",
         );
-      } else if (place.current === "gone") {
-        pushPageMessage(message, "success");
       }
     },
     [pushPageMessage],
@@ -202,14 +209,14 @@ function SyncBcoursesDialog({
   error: string | null;
   clearError: () => void;
   onSyncing: (syncing: boolean) => void;
-  onSynced: (changes: Changes, message: string) => void;
+  onSynced: (changes: SyncChanges) => void;
 }) {
   // One request at a time, even if the dialog is closed and reopened, so an
   // answer is always to the latest one.
   const [request, setRequest] = useState<"check" | "sync" | null>(null);
-  const [preview, setPreview] = useState<Changes | null>(null);
+  const [preview, setPreview] = useState<SyncChanges | null>(null);
   // The last sync's, kept so that closing the dialog doesn't lose it.
-  const [result, setResult] = useState<Changes | null>(null);
+  const [result, setResult] = useState<SyncChanges | null>(null);
   // Whether to show the result instead of the preview.
   const [synced, setSynced] = useState(false);
 
@@ -217,10 +224,10 @@ function SyncBcoursesDialog({
   const sync = useStateAPI(
     "sync_bcourses",
     useCallback(
-      ({ custom }: { custom: { changes: Changes; message: string } }) => {
+      ({ custom }: { custom: { changes: SyncChanges } }) => {
         setResult(custom.changes);
         setSynced(true);
-        onSynced(custom.changes, custom.message);
+        onSynced(custom.changes);
       },
       [onSynced],
     ),
