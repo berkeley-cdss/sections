@@ -648,13 +648,14 @@ def test_messages_go_away_after_a_while_but_errors_stay(site):
     assert BAD_URL in messages(site)[0]
 
 
-def test_clear_all_doesnt_appear_where_a_messages_x_was(site):
+def test_clear_all_is_never_where_a_messages_x_was(site):
     site.visit(f"{OFFERING}/admin", TEACHER)
     send_info(site)
     x = site.find('//*[@role="alert"]//button').rect
     send_error(site)
     clear_all = site.button("Clear all").rect
-    assert clear_all["y"] >= x["y"] + x["height"]
+    # Not in line with the Xs, since closing a message moves it up.
+    assert clear_all["x"] + clear_all["width"] < x["x"]
     assert clear_all["y"] >= max(alert.rect["y"] + alert.rect["height"] for alert in
                                  site.driver.find_elements(By.CSS_SELECTOR, ".page-messages .alert"))
 
@@ -698,18 +699,25 @@ def test_messages_other_than_errors_clear_on_another_page(site, database):
         session.get(Section, LAB_ID).students = []
         session.commit()
     site.visit(f"{OFFERING}/admin", TEACHER)
+    # 5 times as fast: a message is new for 1 second, and goes away after 6.
+    site.driver.execute_script(FAST_TIMERS.replace("ms / 20", "ms / 5"))
+    header = site.driver.find_element(By.CSS_SELECTOR, ".navbar-sections")
     send_error(site)
     site.wait(lambda: len(messages(site)) == 1)
-    send_info(site)  # another tab of the same page
+    # One that hasn't been in view yet stays, however long ago it was sent.
+    site.driver.execute_script("Object.defineProperty(document, 'hidden', {value: true, configurable: true})")
+    send_info(site)
     site.wait(lambda: len(messages(site)) == 2)
-    # Not one that's just appeared, which may be about something else.
-    header = site.driver.find_element(By.CSS_SELECTOR, ".navbar-sections")
+    time.sleep(1.5)
     site.click("Lab", header)
     site.wait(lambda: site.driver.current_url.endswith("/lab"))
     assert len(messages(site)) == 2
-    site.driver.execute_script("const now = Date.now; Date.now = () => now() + 10000;")
+
+    site.driver.execute_script("delete document.hidden")
+    time.sleep(1.5)
+    assert len(messages(site)) == 2
     site.click("Discussion", header)
-    site.wait(lambda: len(messages(site)) == 1)
+    site.wait(lambda: len(messages(site)) == 1, timeout=2)
     assert BAD_URL in messages(site)[0]
 
     # A section that couldn't be deleted redirects home, where the error says why.

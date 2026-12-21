@@ -132,7 +132,6 @@ code {
   display: block;
   position: sticky;
   bottom: 0;
-  margin-left: auto;
 }
 
 /* The header's menu opens over the messages, so they can't cover "Log out". */
