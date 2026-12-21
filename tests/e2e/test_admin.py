@@ -219,3 +219,17 @@ def test_messages_are_in_view_when_scrolled_down(site):
             site.wait(lambda: not site.has_text("No students need to be dropped"))
     finally:
         site.driver.set_window_size(size["width"], size["height"])
+
+
+def test_messages_do_not_cover_the_header(site):
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    site.click("Roster Management", site.find('//*[@role="tablist"]'))
+    site.click("Copy Students To Drop (Tutoring)")
+    alert = site.find('//*[@role="alert"][contains(., "No students need to be dropped")]')
+    header = site.driver.find_element(By.CSS_SELECTOR, ".navbar-sections")
+    assert alert.rect["y"] >= header.rect["y"] + header.rect["height"]
+
+    # The menu opens over the message. A click on something covered up fails.
+    site.click("Oski Bear")
+    site.click("Log out")
+    site.wait(lambda: OFFERING not in site.driver.current_url)
