@@ -22,7 +22,9 @@ import Messages from "./Messages";
 import type { ID, Section, State } from "./models";
 import nullThrows from "./nullThrows";
 import SectionPage from "./SectionPage";
+import ShowSyncContext from "./ShowSyncContext";
 import StateContext from "./StateContext";
+import SyncBcoursesModal from "./SyncBcoursesModal";
 import useAPI from "./useStateAPI";
 
 function UserHistoryRoute() {
@@ -61,6 +63,7 @@ type CourseAppProps = {
 
 function CourseApp({ messages, setMessages }: CourseAppProps): React.ReactNode {
   const [state, setState] = useState<State | null>(null);
+  const [showSync, setShowSync] = useState(false);
 
   const updateState = (newState: State) => {
     // preserve ordering of sections, if possible
@@ -202,10 +205,18 @@ function CourseApp({ messages, setMessages }: CourseAppProps): React.ReactNode {
             <Route path="/lab" element={<LabPage />} />
             <Route path="/disc" element={<DiscPage />} />
             <Route path="/tutoring" element={<TutoringPage />} />
-            <Route path="/admin" element={<AdminPage />} />
+            <Route
+              path="/admin"
+              element={
+                <ShowSyncContext.Provider value={setShowSync}>
+                  <AdminPage />
+                </ShowSyncContext.Provider>
+              }
+            />
             <Route path="/section/:id" element={<SectionRoute />} />
             <Route path="*" element={<Container>Error: Page not found</Container>} />
           </Routes>
+          <SyncBcoursesModal show={showSync} onClose={() => setShowSync(false)} />
         </StateContext.Provider>
       </main>
     </Router>

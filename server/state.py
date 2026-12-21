@@ -1265,7 +1265,7 @@ def create_state_client(app: flask.Flask):
         if no_email:
             message += (f" Didn't add {len(no_email)} whose email bCourses didn't share, usually because "
                         "they haven't accepted their bCourses invitation yet: " + ", ".join(no_email) + ".")
-        return {**refresh_state(), "custom": {"message": message}}
+        return {**refresh_state(), "custom": {"message": message, "changes": changes}}
 
     @api
     @admin_required

@@ -64,6 +64,10 @@ class SyncBcoursesTests(CourseTestCase):
         body = self.sync([entry("9", "other@test")])
         self.assertTrue(body["success"], body)
         self.assertEqual(body["data"]["custom"]["message"], "Added 1 students and removed 1.")
+        # The sync dialog lists who.
+        self.assertEqual(body["data"]["custom"]["changes"],
+                         {"added": ["other@test"], "removed": ["known@test"], "updated": [], "conflicts": [],
+                          "skipped": [], "no_email": []})
         known = db.session.get(User, self.known_id)
         self.assertEqual(known.student_offerings, {str(DATA8)})
         # Out of this offering's sections only, and their attendance stays.
