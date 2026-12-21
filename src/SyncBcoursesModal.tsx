@@ -1,4 +1,11 @@
-import { useCallback, useContext, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Button from "react-bootstrap/Button";
 import Modal from "react-bootstrap/Modal";
 import Spinner from "react-bootstrap/Spinner";
@@ -49,12 +56,48 @@ function EmailList({
 }
 
 export default function SyncBcoursesModal({ show, onClose }: Props) {
+  // Each opening is a new dialog, so that a late answer to a request from an
+  // earlier one can't show up in it.
+  const [opening, setOpening] = useState(0);
+  const [prevShow, setPrevShow] = useState(show);
+  if (show !== prevShow) {
+    setPrevShow(show);
+    if (show) {
+      setOpening(opening + 1);
+    }
+  }
+  // Kept across openings: a sync goes on after its dialog is closed.
+  const [syncing, setSyncing] = useState(false);
+  return (
+    <SyncBcoursesOpening
+      key={opening}
+      show={show}
+      onClose={onClose}
+      syncing={syncing}
+      setSyncing={setSyncing}
+    />
+  );
+}
+
+type OpeningProps = Props & {
+  syncing: boolean;
+  setSyncing: (syncing: boolean) => void;
+};
+
+function SyncBcoursesOpening({ onClose, ...props }: OpeningProps) {
   // Errors and the result, which can list many students, are shown in the
-  // modal. Ones that arrive after it's closed go to the page.
+  // dialog. Ones that arrive after it's closed, or after leaving the page it's
+  // on, go to the page.
   const { pushMessage: pushPageMessage } = useContext(MessageContext);
   const [messages, setMessages] = useState<Array<Message>>([]);
-  const open = useRef(false);
-  const modalMessages = useMemo(
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
+  const dialogMessages = useMemo(
     () => ({
       pushMessage: (text: string, variant?: MessageVariant) =>
         open.current
@@ -64,13 +107,9 @@ export default function SyncBcoursesModal({ show, onClose }: Props) {
     [pushPageMessage],
   );
   return (
-    <MessageContext.Provider value={modalMessages}>
+    <MessageContext.Provider value={dialogMessages}>
       <SyncBcoursesDialog
-        show={show}
-        onOpen={() => {
-          open.current = true;
-          setMessages([]);
-        }}
+        {...props}
         onClose={() => {
           open.current = false;
           onClose();
@@ -82,21 +121,27 @@ export default function SyncBcoursesModal({ show, onClose }: Props) {
   );
 }
 
+// The dialog may have been scrolled down its lists, which the result replaces.
+const showFromTop = (result: HTMLElement | null) =>
+  result?.closest(".modal")?.scrollTo({ top: 0, behavior: "instant" });
+
+const scrollIntoView = (errors: HTMLElement | null) =>
+  errors?.scrollIntoView({ block: "nearest", behavior: "instant" });
+
 function SyncBcoursesDialog({
   show,
-  onOpen,
   onClose,
+  syncing,
+  setSyncing,
   messages,
   clearMessages,
-}: Props & {
-  onOpen: () => void;
+}: OpeningProps & {
   messages: Array<Message>;
   clearMessages: () => void;
 }) {
   const { pushMessage } = useContext(MessageContext);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [loading, setLoading] = useState(false);
-  const [syncing, setSyncing] = useState(false);
   const [synced, setSynced] = useState(false);
 
   const fetchPreview = useAPI("preview_bcourses_sync", setPreview);
@@ -112,9 +157,6 @@ function SyncBcoursesDialog({
   );
 
   const loadPreview = () => {
-    onOpen();
-    setSynced(false);
-    setPreview(null);
     setLoading(true);
     fetchPreview().finally(() => setLoading(false));
   };
@@ -138,8 +180,11 @@ function SyncBcoursesDialog({
         <Modal.Title>Sync bCourses Students</Modal.Title>
       </Modal.Header>
       <Modal.Body>
-        <Messages messages={messages} />
-        {!synced && (
+        {synced ? (
+          <div ref={showFromTop}>
+            <Messages messages={messages} />
+          </div>
+        ) : (
           <>
             <p>
               Makes this course&rsquo;s students match its bCourses roster,
@@ -225,6 +270,13 @@ function SyncBcoursesDialog({
           </>
         )}
       </Modal.Body>
+      {/* Errors go next to the Sync button, to be in view after it's clicked
+          however long the lists above are. */}
+      {!synced && messages.length > 0 && (
+        <div className="px-3" ref={scrollIntoView}>
+          <Messages messages={messages} />
+        </div>
+      )}
       <Modal.Footer>
         {!synced && (
           <Button variant="secondary" onClick={onClose}>
