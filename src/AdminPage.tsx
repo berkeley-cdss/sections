@@ -84,7 +84,8 @@ const TABS: Array<SettingsTab> = [
         dbKey: "can_tutors_reassign_lab",
       },
       {
-        label: "Should students removed from a lab section by staff wait before joining labs on their own? (How long is on the General tab.) Staff can still add them, which ends their wait. Turning this off lets students who are waiting join right away.",
+        label: "Should students removed from a lab section by staff wait before joining labs on their own?",
+        help: "How long they wait is set on the General tab. Staff can still add them, which ends their wait. Turning this off lets students who are waiting join right away.",
         configKey: "blockRejoinLab",
         dbKey: "block_rejoin_lab",
       },
@@ -122,7 +123,8 @@ const TABS: Array<SettingsTab> = [
         dbKey: "can_tutors_reassign_disc",
       },
       {
-        label: "Should students removed from a discussion section by staff wait before joining discussions on their own? (How long is on the General tab.) Staff can still add them, which ends their wait. Turning this off lets students who are waiting join right away.",
+        label: "Should students removed from a discussion section by staff wait before joining discussions on their own?",
+        help: "How long they wait is set on the General tab. Staff can still add them, which ends their wait. Turning this off lets students who are waiting join right away.",
         configKey: "blockRejoinDiscussion",
         dbKey: "block_rejoin_disc",
       },
@@ -160,7 +162,8 @@ const TABS: Array<SettingsTab> = [
         dbKey: "can_tutors_reassign_tutoring",
       },
       {
-        label: "Should students removed from a tutoring section by staff wait before joining tutoring sections on their own? (How long is on the General tab.) Staff can still add them, which ends their wait. Turning this off lets students who are waiting join right away.",
+        label: "Should students removed from a tutoring section by staff wait before joining tutoring sections on their own?",
+        help: "How long they wait is set on the General tab. Staff can still add them, which ends their wait. Turning this off lets students who are waiting join right away.",
         configKey: "blockRejoinTutoring",
         dbKey: "block_rejoin_tutoring",
       },
