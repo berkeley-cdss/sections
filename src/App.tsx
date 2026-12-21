@@ -180,7 +180,11 @@ function CourseApp({ messages, setMessages }: CourseAppProps): React.ReactNode {
         </Container>
       </Navbar>
       <main>
-        <Messages messages={messages} onChange={setMessages} />
+        {messages.length > 0 && (
+          <div className="page-messages">
+            <Messages messages={messages} onChange={setMessages} />
+          </div>
+        )}
         <StateContext.Provider value={{ ...state, updateState }}>
           <Routes>
             <Route path="/" element={<MainPage />} />

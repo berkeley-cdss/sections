@@ -12,8 +12,8 @@ type Props = {
 };
 
 export default function MergeStudentsModal({ show, onClose }: Props) {
-  // The page's messages are hidden behind the modal, so errors are shown in
-  // it instead. The success message goes to the page, which the modal closes onto.
+  // The keyboard and screen readers can't reach the page's messages while the
+  // modal is open, so errors are shown in it instead. The success message goes to the page, which the modal closes onto.
   const { pushMessage: pushPageMessage } = useContext(MessageContext);
   const [errors, setErrors] = useState<Array<Message>>([]);
   const modalMessages = useMemo(

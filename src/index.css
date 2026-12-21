@@ -100,6 +100,25 @@ code {
   text-underline-offset: 4px;
 }
 
+/* The page's messages, pinned so they're in view however far down the page is scrolled.
+   Matches .flash-messages on the server-rendered pages (server/assets/css/flash.css),
+   but also fits narrow screens and scrolls if there are too many messages to fit. */
+.page-messages {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: 1080; /* above modals (1055) */
+  width: 300px;
+  max-width: calc(100vw - 40px);
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  overflow-wrap: break-word;
+}
+
+.page-messages .alert {
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
 /* Bootstrap 5 underlines links by default; Bootstrap 4 only did on hover. */
 a {
   text-decoration: none;

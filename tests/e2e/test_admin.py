@@ -191,3 +191,31 @@ def test_copying_students_to_drop_says_when_there_are_none(site):
     site.click("Copy Students To Drop (Tutoring)")
     alert = site.find('//*[contains(@class, "alert")][contains(., "No students need to be dropped")]')
     assert "alert-info" in alert.get_attribute("class")
+
+
+def test_messages_are_in_view_when_scrolled_down(site):
+    size = site.driver.get_window_size()
+    site.visit(f"{OFFERING}/admin", TEACHER)  # sign in before shrinking the window
+    try:
+        for width, height in [(1280, 600), (500, 600)]:
+            site.driver.set_window_size(width, height)
+            site.visit(f"{OFFERING}/admin", TEACHER)
+            site.click("Roster Management", site.find('//*[@role="tablist"]'))
+            button = site.button("Copy Students To Drop (Tutoring)")
+            # Make sure the page is long enough to scroll its top out of view, whatever is on it.
+            site.driver.execute_script("document.body.style.paddingBottom = '2000px';"
+                                       "window.scrollTo({top: arguments[0].getBoundingClientRect().top - 150, "
+                                       "behavior: 'instant'});", button)
+            assert site.driver.execute_script("return window.scrollY") > 0
+            button.click()
+            alert = site.find('//*[@role="alert"][contains(., "No students need to be dropped")]')
+            in_view = """
+                const box = arguments[0].getBoundingClientRect();
+                return window.scrollY > 0 && box.top >= 0 && box.left >= 0
+                  && box.bottom <= window.innerHeight && box.right <= document.documentElement.clientWidth;
+            """
+            site.wait(lambda: site.driver.execute_script(in_view, alert))
+            alert.find_element(By.CSS_SELECTOR, ".btn-close").click()
+            site.wait(lambda: not site.has_text("No students need to be dropped"))
+    finally:
+        site.driver.set_window_size(size["width"], size["height"])
