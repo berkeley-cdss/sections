@@ -3,7 +3,8 @@ import Form from "react-bootstrap/Form";
 
 type Props = {
   defaultChecked: boolean;
-  onChange: (checked: boolean) => void;
+  // Return false to leave the switch as it was, e.g. to ask for confirmation first.
+  onChange: (checked: boolean) => void | false;
   offText?: string | null;
   onText?: string | null;
 };
@@ -26,8 +27,10 @@ export default function ToggleSwitch({ defaultChecked, onChange, offText, onText
       checked={checked}
       label={(checked ? onText : offText) ?? undefined}
       onChange={(e) => {
-        setChecked(e.target.checked);
-        onChange(e.target.checked);
+        const newChecked = e.target.checked;
+        if (onChange(newChecked) !== false) {
+          setChecked(newChecked);
+        }
       }}
     />
   );

@@ -63,6 +63,31 @@ class StaffUrlTests(CourseTestCase):
                 self.api("update_config", **{setting: True})
                 self.assertIs(self.course_config()[key], True)
 
+    def test_turning_a_section_type_off_stops_changes_to_its_sections(self):
+        self.make_staff_admin()
+        self.course_config()
+        for setting, name in {"show_lab": "Lab", "show_disc": "Discussion", "show_tutoring": "Tutoring"}.items():
+            with self.subTest(setting=setting):
+                permissions = {f"{who}{name}" for who in ("canStudentsJoin", "canStudentsChange",
+                                                          "canTutorsChange", "canTutorsReassign")}
+                before = self.course_config()
+                self.assertTrue(all(before[key] for key in permissions))
+                after = self.api("update_config", **{setting: False}).get_json()["data"]["config"]
+                # Only this type's settings change.
+                self.assertEqual({key for key in after if after[key] != before[key]}, permissions | {f"show{name}"})
+                # Turning the type on again doesn't let people change its sections until an admin says so.
+                after = self.api("update_config", **{setting: True}).get_json()["data"]["config"]
+                self.assertFalse(any(after[key] for key in permissions))
+
+    def test_admins_can_let_people_change_sections_of_a_type_thats_off(self):
+        self.make_staff_admin()
+        self.course_config()
+        self.api("update_config", show_lab=False)
+        config = self.api("update_config", can_students_join_lab=True).get_json()["data"]["config"]
+        self.assertTrue(config["canStudentsJoinLab"])
+        self.assertFalse(config["showLab"])
+        self.assertFalse(config["canStudentsChangeLab"])
+
 
 class SignedOutTests(CourseTestCase):
     """Signed out, a course shows only what its sign-in page needs (#51)."""

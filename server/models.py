@@ -525,7 +525,8 @@ class CourseConfig(db.Model):
     course: str = db.Column(db.String(255), index=True)
 
     # Whether the course uses this type of section: if not, the nav bar has no
-    # link to it.
+    # link to it. Turning it off turns off the type's can_ settings below
+    # (update_config), but an admin may turn those on again.
     show_lab: bool = db.Column(db.Boolean, nullable=False, default=True, server_default=true())
     show_disc: bool = db.Column(db.Boolean, nullable=False, default=True, server_default=true())
     show_tutoring: bool = db.Column(db.Boolean, nullable=False, default=True, server_default=true())

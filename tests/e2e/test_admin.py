@@ -70,6 +70,47 @@ def test_admin_turns_section_types_off(site, database):
         assert site.has_text(message)
 
 
+def test_admin_confirms_letting_students_join_a_type_thats_off(site, database):
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    site.click("Discussion", site.find('//*[@role="tablist"]'))
+
+    def switch(label):
+        return site.find(f'//tr[contains(., "{label}")]').find_element(By.CSS_SELECTOR, 'input[type="checkbox"]')
+
+    join = "Should students be able to enroll in discussion sections?"
+    assert switch(join).is_selected()
+    switch("Does this course have discussion sections?").click()
+    site.wait(lambda: not switch(join).is_selected())
+    assert config(database).can_students_join_disc is False
+
+    def dialogs():
+        return site.driver.find_elements(By.XPATH, '//*[@role="dialog"]')
+
+    switch(join).click()
+    dialog = site.find('//*[@role="dialog"]')
+    assert "even though the section type is unavailable" in dialog.text and join in dialog.text
+    site.click("Cancel", dialog)
+    site.wait(lambda: not dialogs())
+    assert not switch(join).is_selected()
+    assert config(database).can_students_join_disc is False
+
+    switch(join).click()
+    site.click("Turn on anyway", site.find('//*[@role="dialog"]'))
+    site.wait(lambda: not dialogs() and switch(join).is_selected())
+    assert config(database).can_students_join_disc is True
+    assert config(database).show_disc is False
+
+    # Turning a setting off, or on for a type that's on, doesn't ask.
+    switch(join).click()
+    site.wait(lambda: config(database).can_students_join_disc is False)
+    switch("Does this course have discussion sections?").click()
+    site.wait(lambda: config(database).show_disc is True)
+    site.settle()
+    switch(join).click()
+    site.wait(lambda: config(database).can_students_join_disc is True)
+    assert not dialogs()
+
+
 def students(database):
     with database() as session:
         return {user.email for user in session.query(User).all() if str(COURSE) in user.student_offerings}

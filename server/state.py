@@ -124,6 +124,14 @@ CONFIG_TOGGLES = {column.name for column in CourseConfig.__table__.columns
                   if column.name.startswith(("show_", "can_", "block_rejoin_"))}
 CONFIG_SETTINGS = CONFIG_TOGGLES | {"message", "staff_url", "rejoin_block_hours"}
 
+# Each section type's on/off setting, and the settings that let students and
+# tutors change who is in its sections. Turning the type off turns those off.
+SECTION_TYPE_PERMISSIONS = {
+    f"show_{kind}": [f"can_students_join_{kind}", f"can_students_change_{kind}",
+                     f"can_tutors_change_{kind}", f"can_tutors_reassign_{kind}"]
+    for kind in ("lab", "disc", "tutoring")
+}
+
 # Each section type's setting to keep students staff remove from joining that
 # type again on their own.
 REJOIN_BLOCK_SETTINGS = {
@@ -981,6 +989,13 @@ def create_state_client(app: flask.Flask):
         check_fits("The welcome message", kwargs.get("message"), CourseConfig.message)
         if "staff_url" in kwargs:
             kwargs["staff_url"] = clean_url("The staff page URL", kwargs["staff_url"], CourseConfig.staff_url)
+        # Turning a section type off also stops people changing its sections. An
+        # admin can still turn those settings on afterwards (the Admin page asks
+        # them to confirm), and turning the type on again leaves them as they are.
+        for setting, permissions in SECTION_TYPE_PERMISSIONS.items():
+            if kwargs.get(setting) is False:
+                for permission in permissions:
+                    kwargs.setdefault(permission, False)
         for key, value in kwargs.items():
             setattr(config, key, value)
         # Turning a type's setting off lets the students waiting to join it in
