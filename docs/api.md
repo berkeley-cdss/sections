@@ -25,3 +25,13 @@ curl -X POST \
 ```
 
 `get_student_discussion_attendance` is only for admins, so `"email"` must name an admin, or be left out to run as the key's owner. Responses are `{"success": true, "data": ...}` on success. If the function itself fails (say, `"email"` names someone the function isn't allowed for, such as a non-admin here), the response is `{"success": false, "message": ...}` with HTTP 200. If the request is refused (a bad key, an `"email"` outside the course, a body that isn't JSON), it has the same shape with an HTTP error status. Check `success`, not only the status code.
+
+## Section Types That Are Off
+
+`update_config` changes the course's settings. Turning a type of section off (`show_lab`, `show_disc` or `show_tutoring`) also turns off the type's `can_students_join_`, `can_students_change_`, `can_tutors_change_` and `can_tutors_reassign_` settings. A request that turns one of those on for a type that's off changes nothing and fails with `"code": "confirm_unavailable"`, unless it says that's intended:
+
+```
+"args": {"can_students_join_lab": true, "confirm_unavailable": true}
+```
+
+This applies to that request only. It isn't needed if the same request turns the type on.

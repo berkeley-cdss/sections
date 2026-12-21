@@ -44,6 +44,140 @@ def test_admin_stops_students_joining_discussions(site, database):
     assert not site.has_text("Join Section")
 
 
+def test_admin_turns_section_types_off(site, database):
+    message = "Course staff has not yet set up sections."
+    site.visit(f"{OFFERING}/admin", TEACHER)
+
+    def nav_links():
+        return {link.text for link in site.driver.find_elements(By.CSS_SELECTOR, "nav a.nav-link")}
+
+    def turn_off(title, noun):
+        site.click(title, site.find('//*[@role="tablist"]'))
+        row = site.find(f'//tr[contains(., "Does this course have {noun} sections?")]')
+        row.find_element(By.CSS_SELECTOR, 'input[type="checkbox"]').click()
+        site.wait(lambda: title not in nav_links())
+
+    turn_off("Lab", "lab")
+    turn_off("Discussion", "discussion")
+    assert "Tutoring" in nav_links()
+    site.visit(f"{OFFERING}/", STUDENT)
+    assert "Tutoring" in nav_links() and not nav_links() & {"Lab", "Discussion"}
+    assert not site.has_text(message)
+
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    turn_off("Tutoring", "tutoring")
+    for user in (TEACHER, STUDENT, None):
+        site.visit(f"{OFFERING}/", user)
+        assert not nav_links() & {"Lab", "Discussion", "Tutoring"}
+        assert site.has_text(message)
+
+
+def test_admin_confirms_letting_students_join_a_type_thats_off(site, database):
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    site.click("Discussion", site.find('//*[@role="tablist"]'))
+
+    def switch(label):
+        return site.find(f'//tr[contains(., "{label}")]').find_element(By.CSS_SELECTOR, 'input[type="checkbox"]')
+
+    join = "Should students be able to enroll in discussion sections?"
+    assert switch(join).is_selected()
+    switch("Does this course have discussion sections?").click()
+    site.wait(lambda: not switch(join).is_selected())
+    assert config(database).can_students_join_disc is False
+
+    def dialogs():
+        return site.driver.find_elements(By.XPATH, '//*[@role="dialog"]')
+
+    switch(join).click()
+    dialog = site.find('//*[@role="dialog"]')
+    assert "even though the section type is unavailable" in dialog.text and join in dialog.text
+    site.click("Cancel", dialog)
+    site.wait(lambda: not dialogs())
+    assert not switch(join).is_selected()
+    assert config(database).can_students_join_disc is False
+
+    switch(join).click()
+    site.click("Turn on anyway", site.find('//*[@role="dialog"]'))
+    site.wait(lambda: not dialogs() and switch(join).is_selected())
+    assert config(database).can_students_join_disc is True
+    assert config(database).show_disc is False
+
+    # Turning a setting off, or on for a type that's on, doesn't ask.
+    switch(join).click()
+    site.wait(lambda: config(database).can_students_join_disc is False)
+    switch("Does this course have discussion sections?").click()
+    site.wait(lambda: config(database).show_disc is True)
+    site.settle()
+    switch(join).click()
+    site.wait(lambda: config(database).can_students_join_disc is True)
+    assert not dialogs()
+
+
+def test_admin_confirms_when_the_type_was_turned_off_since_the_page_loaded(site, database):
+    def save(**settings):
+        with database() as session:
+            session.query(CourseConfig).filter_by(course=str(COURSE)).update(settings)
+            session.commit()
+
+    save(can_students_join_lab=False)
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    site.click("Lab", site.find('//*[@role="tablist"]'))
+    save(show_lab=False)  # as another admin would
+
+    def switch():
+        row = site.find('//tr[contains(., "Should students be able to enroll in lab sections?")]')
+        return row.find_element(By.CSS_SELECTOR, 'input[type="checkbox"]')
+
+    # Even a slow refresh finishes before the page asks, so it can't undo the confirmed change.
+    site.driver.execute_script("""
+        const fetch = window.fetch;
+        window.fetch = async (url, ...args) => {
+          const response = await fetch(url, ...args);
+          if (url.endsWith("/refresh_state")) {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            window.refreshed = true;
+          }
+          return response;
+        };
+    """)
+    switch().click()
+    dialog = site.find('//*[@role="dialog"]')
+    assert site.driver.execute_script("return window.refreshed") is True
+    assert "Lab sections are turned off" in dialog.text
+    assert config(database).can_students_join_lab is False
+    assert not switch().is_selected()
+    # The page catches up: Lab leaves the nav bar.
+    site.wait(lambda: not site.driver.find_elements(By.XPATH, '//nav//a[normalize-space()="Lab"]'))
+    site.click("Turn on anyway", dialog)
+    site.wait(lambda: switch().is_selected())
+    assert config(database).can_students_join_lab is True
+
+
+def test_a_switch_goes_back_when_its_change_isnt_saved(site, database):
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    site.click("Lab", site.find('//*[@role="tablist"]'))
+    row = site.find('//tr[contains(., "Should students be able to enroll in lab sections?")]')
+    switch = row.find_element(By.CSS_SELECTOR, 'input[type="checkbox"]')
+    site.driver.execute_script("""
+        const fetch = window.fetch;
+        window.fetch = () => {
+          window.fetch = fetch;
+          return Promise.reject(new TypeError("offline"));
+        };
+    """)
+    switch.click()
+    site.wait(lambda: site.has_text("Couldn't reach Sections."))
+    site.wait(switch.is_selected)
+    assert config(database).can_students_join_lab is True
+
+    # It still works afterwards, both ways.
+    for value in (False, True):
+        switch.click()
+        site.wait(lambda: config(database).can_students_join_lab is value)
+        site.settle()
+        assert switch.is_selected() is value
+
+
 def students(database):
     with database() as session:
         return {user.email for user in session.query(User).all() if str(COURSE) in user.student_offerings}

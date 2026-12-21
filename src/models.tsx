@@ -69,6 +69,10 @@ export type SectionDetails = Section & {
 };
 
 export type CourseConfig = {
+  // Whether the course uses the type of section, so the nav bar links to it.
+  showLab: boolean;
+  showDiscussion: boolean;
+  showTutoring: boolean;
   canStudentsJoinLab: boolean;
   canStudentsChangeLab: boolean;
   canTutorsChangeLab: boolean;
@@ -98,7 +102,7 @@ export type State = {
   sections: Array<Section>;
   taughtSections: Array<Section>;
   currentUser: PersonDetails | null;
-  // Signed out, the server sends only config.message.
+  // Signed out, the server sends only config.message and the show settings.
   config: CourseConfig;
   // Google account to share import spreadsheets with, if configured.
   serviceAccountEmail: string | null;
