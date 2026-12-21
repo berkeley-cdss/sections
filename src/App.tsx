@@ -7,7 +7,7 @@ import Nav from "react-bootstrap/Nav";
 import Navbar from "react-bootstrap/Navbar";
 import NavDropdown from "react-bootstrap/NavDropdown";
 import Spinner from "react-bootstrap/Spinner";
-import { BrowserRouter as Router, Link, Route, Routes, useLocation, useNavigationType, useParams } from "react-router-dom";
+import { BrowserRouter as Router, Link, Route, Routes, useLocation, useParams } from "react-router-dom";
 import LabPage from "./LabPage";
 import DiscPage from "./DiscPage";
 import TutoringPage from "./TutoringPage";
@@ -19,6 +19,7 @@ import MainPage from "./MainPage";
 import "bootstrap/dist/css/bootstrap.css";
 import MessageContext, { addMessage, newMessage, type Message, type MessageVariant } from "./MessageContext";
 import Messages from "./Messages";
+import PageMessages from "./PageMessages";
 import type { ID, Section, State } from "./models";
 import nullThrows from "./nullThrows";
 import SectionPage from "./SectionPage";
@@ -51,11 +52,20 @@ export default function App(): React.ReactNode {
     []
   );
   const clearMessages = useCallback(() => setMessages([]), []);
+  const clearNonErrors = useCallback(
+    () => setMessages((currMessages) => currMessages.filter((message) => message.variant === "danger")),
+    []
+  );
 
   return (
     <MessageContext.Provider value={{ pushMessage }}>
       {/* Below the provider so that its own API calls, including the first load, can show their errors. */}
-      <CourseApp messages={messages} dismissMessage={dismissMessage} clearMessages={clearMessages} />
+      <CourseApp
+        messages={messages}
+        dismissMessage={dismissMessage}
+        clearMessages={clearMessages}
+        clearNonErrors={clearNonErrors}
+      />
     </MessageContext.Provider>
   );
 }
@@ -64,26 +74,30 @@ type CourseAppProps = {
   messages: Array<Message>;
   dismissMessage: (id: number) => void;
   clearMessages: () => void;
+  clearNonErrors: () => void;
 };
 
-// Clears the messages when someone goes to another page. A redirect keeps them:
-// it may be from the action that a message is about.
-function ClearMessagesOnNavigation({ clearMessages }: { clearMessages: () => void }) {
+// Clears the messages that aren't errors when the page changes. Errors stay until
+// they're closed: one may be about something other than the page being left,
+// such as a bCourses sync that went on after its dialog closed.
+function ClearMessagesOnNavigation({ clearNonErrors }: { clearNonErrors: () => void }) {
   const { pathname } = useLocation();
-  const navigationType = useNavigationType();
   const lastPathname = useRef(pathname);
   useEffect(() => {
     if (pathname !== lastPathname.current) {
       lastPathname.current = pathname;
-      if (navigationType !== "REPLACE") {
-        clearMessages();
-      }
+      clearNonErrors();
     }
-  }, [pathname, navigationType, clearMessages]);
+  }, [pathname, clearNonErrors]);
   return null;
 }
 
-function CourseApp({ messages, dismissMessage, clearMessages }: CourseAppProps): React.ReactNode {
+function CourseApp({
+  messages,
+  dismissMessage,
+  clearMessages,
+  clearNonErrors,
+}: CourseAppProps): React.ReactNode {
   const [state, setState] = useState<State | null>(null);
   const [showSync, setShowSync] = useState(false);
 
@@ -211,19 +225,10 @@ function CourseApp({ messages, dismissMessage, clearMessages }: CourseAppProps):
           </Navbar.Collapse>
         </Container>
       </Navbar>
-      <ClearMessagesOnNavigation clearMessages={clearMessages} />
+      <ClearMessagesOnNavigation clearNonErrors={clearNonErrors} />
       <main>
         {messages.length > 0 && (
-          <div className="page-messages">
-            <div className="page-messages-list">
-              {messages.length > 1 && (
-                <Button variant="secondary" size="sm" className="d-block ms-auto mb-2" onClick={clearMessages}>
-                  Clear all
-                </Button>
-              )}
-              <Messages messages={messages} onDismiss={dismissMessage} />
-            </div>
-          </div>
+          <PageMessages messages={messages} onDismiss={dismissMessage} onClear={clearMessages} />
         )}
         <StateContext.Provider value={{ ...state, updateState }}>
           <Routes>
