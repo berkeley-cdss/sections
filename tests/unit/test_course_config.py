@@ -83,10 +83,51 @@ class StaffUrlTests(CourseTestCase):
         self.make_staff_admin()
         self.course_config()
         self.api("update_config", show_lab=False)
-        config = self.api("update_config", can_students_join_lab=True).get_json()["data"]["config"]
+        config = self.api("update_config", can_students_join_lab=True,
+                          confirm_unavailable=True).get_json()["data"]["config"]
         self.assertTrue(config["canStudentsJoinLab"])
         self.assertFalse(config["showLab"])
         self.assertFalse(config["canStudentsChangeLab"])
+        # It's on already, so saying so again needs no confirmation; another setting does.
+        self.assertTrue(self.api("update_config", can_students_join_lab=True).get_json()["success"])
+        self.assertFalse(self.api("update_config", can_students_change_lab=True).get_json()["success"])
+
+    def test_changing_sections_of_a_type_thats_off_must_be_confirmed(self):
+        self.make_staff_admin()
+        self.course_config()
+        for setting, kind in {"show_lab": "lab", "show_disc": "disc", "show_tutoring": "tutoring"}.items():
+            self.api("update_config", **{setting: False})
+            before = self.course_config()
+            for permission in (f"can_students_join_{kind}", f"can_students_change_{kind}",
+                               f"can_tutors_change_{kind}", f"can_tutors_reassign_{kind}"):
+                with self.subTest(permission=permission):
+                    # Nothing in the request is saved, whatever else it changes.
+                    body = self.api("update_config", message="Hi", **{permission: True}).get_json()
+                    self.assertFalse(body["success"])
+                    self.assertEqual(body["code"], "confirm_unavailable")
+                    self.assertIn(f"To turn on {permission} anyway, send confirm_unavailable: true.",
+                                  body["message"])
+                    self.assertEqual(self.course_config(), before)
+                    self.assertTrue(self.api("update_config", **{permission: False}).get_json()["success"])
+
+    def test_confirmation_depends_on_the_type_after_the_request(self):
+        self.make_staff_admin()
+        self.course_config()
+        body = self.api("update_config", show_lab=False, can_students_join_lab=True).get_json()
+        self.assertEqual(body.get("code"), "confirm_unavailable")
+        self.assertTrue(self.course_config()["showLab"])
+        self.api("update_config", show_lab=False)
+        # Not another type's settings, nor when the same request turns the type on.
+        self.assertTrue(self.api("update_config", can_students_join_disc=True).get_json()["success"])
+        self.assertTrue(self.api("update_config", show_lab=True, can_students_join_lab=True).get_json()["success"])
+
+    def test_confirmation_must_be_true_or_false(self):
+        self.make_staff_admin()
+        self.course_config()
+        self.api("update_config", show_lab=False)
+        body = self.api("update_config", can_students_join_lab=True, confirm_unavailable="no").get_json()
+        self.assertFalse(body["success"])
+        self.assertFalse(self.course_config()["canStudentsJoinLab"])
 
 
 class SignedOutTests(CourseTestCase):

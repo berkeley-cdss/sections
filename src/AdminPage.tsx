@@ -271,11 +271,37 @@ export default function AdminPage(): React.ReactNode {
   const [settingToConfirm, setSettingToConfirm] = useState<{ tab: SettingsTab; setting: Setting } | null>(null);
   const [showConfirmSetting, setShowConfirmSetting] = useState(false);
 
+  const askToConfirm = (tab: SettingsTab, setting: Setting) => {
+    setSettingToConfirm({ tab, setting });
+    setShowConfirmSetting(true);
+  };
+
+  const refreshState = useAPI("refresh_state");
+  const updatePermission = useAPI("update_config", null, (resp, args) => {
+    if (resp.code !== "confirm_unavailable") {
+      return false;
+    }
+    // This page is out of date: the type was turned off since it loaded, e.g.
+    // by another admin. Ask, and show the current settings.
+    for (const tab of TABS) {
+      const setting = tab.settings.find(({ dbKey }) => dbKey in args);
+      if (setting != null) {
+        askToConfirm(tab, setting);
+      }
+    }
+    refreshState();
+    return true;
+  });
+
   const changeSetting = (tab: SettingsTab, setting: Setting, value: boolean) => {
     // The "can" settings let people change sections. Turning the type off turned them off.
-    if (value && !config[tab.showKey] && setting.configKey.startsWith("can")) {
-      setSettingToConfirm({ tab, setting });
-      setShowConfirmSetting(true);
+    if (value && setting.configKey.startsWith("can")) {
+      if (config[tab.showKey]) {
+        updatePermission({ [setting.dbKey]: true });
+      } else {
+        askToConfirm(tab, setting);
+      }
+      // The switch turns on once it's saved, as the server may ask to confirm first.
       return false;
     }
     updateConfig({ [setting.dbKey]: value });
@@ -521,7 +547,7 @@ export default function AdminPage(): React.ReactNode {
         label={settingToConfirm?.setting.label.trim() ?? ""}
         onConfirm={() => {
           if (settingToConfirm != null) {
-            updateConfig({ [settingToConfirm.setting.dbKey]: true });
+            updateConfig({ [settingToConfirm.setting.dbKey]: true, confirm_unavailable: true });
           }
           setShowConfirmSetting(false);
         }}

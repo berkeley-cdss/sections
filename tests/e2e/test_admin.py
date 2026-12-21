@@ -111,6 +111,33 @@ def test_admin_confirms_letting_students_join_a_type_thats_off(site, database):
     assert not dialogs()
 
 
+def test_admin_confirms_when_the_type_was_turned_off_since_the_page_loaded(site, database):
+    def save(**settings):
+        with database() as session:
+            session.query(CourseConfig).filter_by(course=str(COURSE)).update(settings)
+            session.commit()
+
+    save(can_students_join_lab=False)
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    site.click("Lab", site.find('//*[@role="tablist"]'))
+    save(show_lab=False)  # as another admin would
+
+    def switch():
+        row = site.find('//tr[contains(., "Should students be able to enroll in lab sections?")]')
+        return row.find_element(By.CSS_SELECTOR, 'input[type="checkbox"]')
+
+    switch().click()
+    dialog = site.find('//*[@role="dialog"]')
+    assert "Lab sections are turned off" in dialog.text
+    assert config(database).can_students_join_lab is False
+    assert not switch().is_selected()
+    # The page catches up: Lab leaves the nav bar.
+    site.wait(lambda: not site.driver.find_elements(By.XPATH, '//nav//a[normalize-space()="Lab"]'))
+    site.click("Turn on anyway", dialog)
+    site.wait(lambda: switch().is_selected())
+    assert config(database).can_students_join_lab is True
+
+
 def students(database):
     with database() as session:
         return {user.email for user in session.query(User).all() if str(COURSE) in user.student_offerings}
