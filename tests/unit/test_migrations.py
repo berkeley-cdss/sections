@@ -132,18 +132,21 @@ class SingleUserMigrationTests(unittest.TestCase):
         self.assertEqual(self.sql("SELECT email, student_offerings FROM users"), [("ada@test", "cs61a")])
 
     def test_section_types_start_on_and_are_removed_without_touching_settings(self):
-        """0011_section_types turns every type on for existing courses, and
+        """0011_section_types turns every type on for existing and new courses, and
         undoing it removes only its columns."""
         columns = {"show_lab", "show_disc", "show_tutoring"}
         upgrade(revision="0010_rejoin_blocks")
         self.sql("INSERT INTO course_config (id, course, message, can_students_join_lab) "
                  "VALUES (1, 'cs61a', 'hi', false)")
         upgrade(revision="0011_section_types")
-        self.assertEqual(self.sql("SELECT show_lab, show_disc, show_tutoring FROM course_config"), [(1, 1, 1)])
+        # The previous version, still running during a deploy, adds settings without these columns.
+        self.sql("INSERT INTO course_config (id, course, message) VALUES (2, 'data8', '')")
+        self.assertEqual(self.sql("SELECT show_lab, show_disc, show_tutoring FROM course_config"),
+                         [(1, 1, 1), (1, 1, 1)])
         downgrade(revision="0010_rejoin_blocks")
         self.assertFalse(columns & {c["name"] for c in sa.inspect(db.engine).get_columns("course_config")})
-        self.assertEqual(self.sql("SELECT course, message, can_students_join_lab FROM course_config"),
-                         [("cs61a", "hi", 0)])
+        self.assertEqual(self.sql("SELECT course, message, can_students_join_lab FROM course_config ORDER BY id"),
+                         [("cs61a", "hi", 0), ("data8", "", None)])
 
     def test_fresh_database(self):
         upgrade()
