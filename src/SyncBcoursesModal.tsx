@@ -159,7 +159,8 @@ export default function SyncBcoursesModal({ show, onClose }: Props) {
     () => ({
       pushMessage: (text: string) => {
         if (open.current) {
-          setError(text);
+          // The first one, if checking again after a failed sync fails too.
+          setError((current) => current ?? text);
         } else if (syncing.current) {
           pushPageMessage(text);
         }
@@ -220,6 +221,11 @@ function SyncBcoursesDialog({
   // Whether to show the result instead of the preview.
   const [synced, setSynced] = useState(false);
 
+  // Set when the dialog is reopened during a check, which may have been
+  // answered before something changed.
+  const checkAgain = useRef(false);
+  const succeeded = useRef(false);
+
   const fetchPreview = useAPI("preview_bcourses_sync", setPreview);
   const sync = useStateAPI(
     "sync_bcourses",
@@ -227,31 +233,59 @@ function SyncBcoursesDialog({
       ({ custom }: { custom: { changes: SyncChanges } }) => {
         setResult(custom.changes);
         setSynced(true);
+        succeeded.current = true;
         onSynced(custom.changes);
       },
       [onSynced],
     ),
   );
 
-  const onShow = async () => {
-    if (request != null) {
+  const takeCheckAgain = () => {
+    const again = checkAgain.current;
+    checkAgain.current = false;
+    if (again) {
+      clearError(); // From the check that's out of date.
+      setPreview(null);
+    }
+    return again;
+  };
+
+  const check = async () => {
+    setPreview(null);
+    setRequest("check");
+    do {
+      await fetchPreview();
+    } while (takeCheckAgain());
+    setRequest(null);
+  };
+
+  const onShow = () => {
+    if (request === "sync") {
       return; // Still going since the dialog was last open.
     }
     clearError();
     setSynced(false);
-    setPreview(null);
-    setRequest("check");
-    await fetchPreview();
-    setRequest(null);
+    if (request === "check") {
+      checkAgain.current = true;
+    } else {
+      check();
+    }
   };
 
   const onSync = async () => {
     clearError();
+    succeeded.current = false;
     setRequest("sync");
     onSyncing(true);
     await sync();
     onSyncing(false);
-    setRequest(null);
+    if (succeeded.current) {
+      setRequest(null);
+    } else {
+      // The sync may have gone through even so, e.g. if the connection dropped
+      // before its answer, so the preview may be out of date.
+      await check();
+    }
   };
 
   const unchanged =
