@@ -37,6 +37,8 @@ const MAX_REJOIN_BLOCK_HOURS = 16 * 7 * 24;
 
 type Setting = {
   label: string;
+  // More about the setting, in smaller text under its label.
+  help?: string;
   configKey: ConfigKey;
   dbKey: string;
 };
@@ -56,7 +58,8 @@ const TABS: Array<SettingsTab> = [
     showKey: "showLab",
     settings: [
       {
-        label: "Does this course have lab sections? Turning this off removes Lab from the nav bar and turns off the settings below that let students and tutors join, leave or change lab sections. Turning it on again doesn't turn those back on.",
+        label: "Does this course have lab sections?",
+        help: "Turning this off removes “Lab” from the nav bar and turns off the settings below that let students and tutors join, leave or change lab sections. Turning it on again doesn't turn those back on.",
         configKey: "showLab",
         dbKey: "show_lab",
       },
@@ -93,7 +96,8 @@ const TABS: Array<SettingsTab> = [
     showKey: "showDiscussion",
     settings: [
       {
-        label: "Does this course have discussion sections? Turning this off removes Discussion from the nav bar and turns off the settings below that let students and tutors join, leave or change discussion sections. Turning it on again doesn't turn those back on.",
+        label: "Does this course have discussion sections?",
+        help: "Turning this off removes “Discussion” from the nav bar and turns off the settings below that let students and tutors join, leave or change discussion sections. Turning it on again doesn't turn those back on.",
         configKey: "showDiscussion",
         dbKey: "show_disc",
       },
@@ -130,7 +134,8 @@ const TABS: Array<SettingsTab> = [
     showKey: "showTutoring",
     settings: [
       {
-        label: "Does this course have tutoring sections? Turning this off removes Tutoring from the nav bar and turns off the settings below that let students and tutors join, leave or change tutoring sections. Turning it on again doesn't turn those back on.",
+        label: "Does this course have tutoring sections?",
+        help: "Turning this off removes “Tutoring” from the nav bar and turns off the settings below that let students and tutors join, leave or change tutoring sections. Turning it on again doesn't turn those back on.",
         configKey: "showTutoring",
         dbKey: "show_tutoring",
       },
@@ -318,10 +323,19 @@ export default function AdminPage(): React.ReactNode {
       <tbody>
         {tab.settings.map((setting, index) => (
           <tr key={index}>
-            <td>{setting.label}</td>
+            <td>
+              <span id={`${setting.dbKey}-label`}>{setting.label}</span>
+              {setting.help != null ? (
+                <div id={`${setting.dbKey}-help`} className="form-text">
+                  {setting.help}
+                </div>
+              ) : null}
+            </td>
             <td>
               <ToggleSwitch
                 checked={config[setting.configKey]}
+                labelledBy={`${setting.dbKey}-label`}
+                describedBy={setting.help != null ? `${setting.dbKey}-help` : undefined}
                 onChange={(value) => changeSetting(tab, setting, value)}
               />
             </td>

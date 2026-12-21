@@ -9,10 +9,21 @@ type Props = {
   onChange: (checked: boolean) => void | Promise<void>;
   offText?: string | null;
   onText?: string | null;
+  // The ids of the elements that name and describe the switch, if they're
+  // elsewhere on the page, for screen readers.
+  labelledBy?: string;
+  describedBy?: string;
 };
 
 // A Bootstrap switch, labeled with onText/offText for its current state.
-export default function ToggleSwitch({ checked: savedChecked, onChange, offText, onText }: Props) {
+export default function ToggleSwitch({
+  checked: savedChecked,
+  onChange,
+  offText,
+  onText,
+  labelledBy,
+  describedBy,
+}: Props) {
   const id = useId();
   // The value being saved, if any.
   const [saving, setSaving] = useState<boolean | null>(null);
@@ -41,6 +52,8 @@ export default function ToggleSwitch({ checked: savedChecked, onChange, offText,
       type="switch"
       id={id}
       checked={checked}
+      aria-labelledby={labelledBy}
+      aria-describedby={describedBy}
       label={(checked ? onText : offText) ?? undefined}
       onChange={(e) => change(e.target.checked)}
     />
