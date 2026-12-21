@@ -50,6 +50,19 @@ class StaffUrlTests(CourseTestCase):
         body = self.api("update_config", can_students_join_lab=False).get_json()
         self.assertFalse(body["data"]["config"]["canStudentsJoinLab"])
 
+    def test_admins_turn_section_types_off_and_on(self):
+        self.make_staff_admin()
+        keys = {"show_lab": "showLab", "show_disc": "showDiscussion", "show_tutoring": "showTutoring"}
+        config = self.course_config()
+        for setting, key in keys.items():
+            with self.subTest(setting=setting):
+                self.assertIs(config[key], True)  # on until an admin turns it off
+                self.assertFalse(self.api("update_config", **{setting: "no"}).get_json()["success"])
+                self.api("update_config", **{setting: False})
+                self.assertEqual({k for k in keys.values() if not self.course_config()[k]}, {key})
+                self.api("update_config", **{setting: True})
+                self.assertIs(self.course_config()[key], True)
+
 
 class SignedOutTests(CourseTestCase):
     """Signed out, a course shows only what its sign-in page needs (#51)."""
@@ -58,15 +71,16 @@ class SignedOutTests(CourseTestCase):
         with self.client.session_transaction() as browser:
             browser.clear()
 
-    def test_only_the_name_and_welcome_message(self):
+    def test_only_the_name_welcome_message_and_section_types(self):
         self.make_staff_admin()
         self.course_config()
         self.api("update_config", message="Welcome!", staff_url="https://cs61a.org/staff/",
-                 can_students_join_lab=False)
+                 can_students_join_lab=False, show_lab=False)
         self.app.config["GOOGLE_SERVICE_ACCOUNT_EMAIL"] = "sheets@test"
         self.sign_out()
         state = self.api("refresh_state").get_json()["data"]
-        self.assertEqual(state["config"], {"message": "Welcome!"})
+        self.assertEqual(state["config"], {
+            "message": "Welcome!", "showLab": False, "showDiscussion": True, "showTutoring": True})
         self.assertIsNone(state["serviceAccountEmail"])
         self.assertIsNone(state["currentUser"])
         self.assertEqual(state["sections"], [])
@@ -75,7 +89,8 @@ class SignedOutTests(CourseTestCase):
     def test_does_not_create_the_settings_row(self):
         self.sign_out()
         state = self.api("refresh_state").get_json()["data"]
-        self.assertEqual(state["config"], {"message": ""})
+        self.assertEqual(state["config"], {
+            "message": "", "showLab": True, "showDiscussion": True, "showTutoring": True})
         self.assertEqual(CourseConfig.query.count(), 0)
 
     def test_no_debug_page(self):

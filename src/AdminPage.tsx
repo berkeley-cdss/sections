@@ -50,6 +50,11 @@ const TABS: Array<SettingsTab> = [
     title: "Lab",
     settings: [
       {
+        label: "Does this course have lab sections? If not, Lab isn't shown in the nav bar.",
+        configKey: "showLab",
+        dbKey: "show_lab",
+      },
+      {
         label: "Should students be able to enroll in lab sections?",
         configKey: "canStudentsJoinLab",
         dbKey: "can_students_join_lab",
@@ -81,6 +86,11 @@ const TABS: Array<SettingsTab> = [
     title: "Discussion",
     settings: [
       {
+        label: "Does this course have discussion sections? If not, Discussion isn't shown in the nav bar.",
+        configKey: "showDiscussion",
+        dbKey: "show_disc",
+      },
+      {
         label: "Should students be able to enroll in discussion sections?",
         configKey: "canStudentsJoinDiscussion",
         dbKey: "can_students_join_disc",
@@ -111,6 +121,11 @@ const TABS: Array<SettingsTab> = [
     eventKey: "tutoring",
     title: "Tutoring",
     settings: [
+      {
+        label: "Does this course have tutoring sections? If not, Tutoring isn't shown in the nav bar.",
+        configKey: "showTutoring",
+        dbKey: "show_tutoring",
+      },
       {
         label: "Should students be able to enroll in tutoring sections?",
         configKey: "canStudentsJoinTutoring",

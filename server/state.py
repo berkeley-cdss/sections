@@ -121,7 +121,7 @@ def get_config() -> CourseConfig:
 
 # The CourseConfig columns update_config may change: not its id or course.
 CONFIG_TOGGLES = {column.name for column in CourseConfig.__table__.columns
-                  if column.name.startswith(("can_", "block_rejoin_"))}
+                  if column.name.startswith(("show_", "can_", "block_rejoin_"))}
 CONFIG_SETTINGS = CONFIG_TOGGLES | {"message", "staff_url", "rejoin_block_hours"}
 
 # Each section type's setting to keep students staff remove from joining that
@@ -524,8 +524,13 @@ def create_state_client(app: flask.Flask):
             "currentUser": None,
             "course": get_course_name(),
             "termStart": term_start(g.offering.start_at),
-            # Signed out, only what the sign-in page shows.
-            "config": {"message": config.message if config else ""},
+            # Signed out, only what the sign-in page and its nav bar show.
+            "config": {
+                "message": config.message if config else "",
+                "showLab": config.show_lab if config else True,
+                "showDiscussion": config.show_disc if config else True,
+                "showTutoring": config.show_tutoring if config else True,
+            },
             "serviceAccountEmail": None,
             # Section type: when the student may join it on their own again.
             "rejoinBlockedUntil": {},

@@ -9,6 +9,9 @@ export default React.createContext<
 >({
   course: "",
   config: {
+    showLab: true,
+    showDiscussion: true,
+    showTutoring: true,
     canStudentsJoinLab: true,
     canStudentsChangeLab: true,
     canTutorsChangeLab: true,

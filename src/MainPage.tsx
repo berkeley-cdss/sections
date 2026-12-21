@@ -20,6 +20,7 @@ const FlexLayout = styled.div`
 
 export default function MainPage(): React.ReactNode {
   const state = useContext(StateContext);
+  const { showLab, showDiscussion, showTutoring } = state.config;
 
   return (
     <>
@@ -31,6 +32,9 @@ export default function MainPage(): React.ReactNode {
               <div className="lead">
                 {/* display welcome message  */}
                 <ReactMarkdown>{state.config.message}</ReactMarkdown>
+                {!showLab && !showDiscussion && !showTutoring ? (
+                  <p>Course staff has not yet set up sections.</p>
+                ) : null}
               </div>
             </Col>
             {/* prompt user to login if they haven't  */}

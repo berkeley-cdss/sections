@@ -42,6 +42,34 @@ def test_admin_stops_students_joining_discussions(site, database):
     assert not site.has_text("Join Section")
 
 
+def test_admin_turns_section_types_off(site, database):
+    message = "Course staff has not yet set up sections."
+    site.visit(f"{OFFERING}/admin", TEACHER)
+
+    def nav_links():
+        return {link.text for link in site.driver.find_elements(By.CSS_SELECTOR, "nav a.nav-link")}
+
+    def turn_off(title, noun):
+        site.click(title, site.find('//*[@role="tablist"]'))
+        row = site.find(f'//tr[contains(., "Does this course have {noun} sections?")]')
+        row.find_element(By.CSS_SELECTOR, 'input[type="checkbox"]').click()
+        site.wait(lambda: title not in nav_links())
+
+    turn_off("Lab", "lab")
+    turn_off("Discussion", "discussion")
+    assert "Tutoring" in nav_links()
+    site.visit(f"{OFFERING}/", STUDENT)
+    assert "Tutoring" in nav_links() and not nav_links() & {"Lab", "Discussion"}
+    assert not site.has_text(message)
+
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    turn_off("Tutoring", "tutoring")
+    for user in (TEACHER, STUDENT, None):
+        site.visit(f"{OFFERING}/", user)
+        assert not nav_links() & {"Lab", "Discussion", "Tutoring"}
+        assert site.has_text(message)
+
+
 def students(database):
     with database() as session:
         return {user.email for user in session.query(User).all() if str(COURSE) in user.student_offerings}

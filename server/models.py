@@ -6,7 +6,7 @@ from urllib.parse import quote
 from flask import g
 from flask_login import UserMixin, current_user
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import false, literal, types
+from sqlalchemy import false, literal, true, types
 from sqlalchemy.orm import DeclarativeBase, joinedload, lazyload, selectinload
 
 
@@ -524,6 +524,12 @@ class CourseConfig(db.Model):
     id: int = db.Column(db.Integer, primary_key=True)
     course: str = db.Column(db.String(255), index=True)
 
+    # Whether the course uses this type of section: if not, the nav bar has no
+    # link to it.
+    show_lab: bool = db.Column(db.Boolean, nullable=False, default=True, server_default=true())
+    show_disc: bool = db.Column(db.Boolean, nullable=False, default=True, server_default=true())
+    show_tutoring: bool = db.Column(db.Boolean, nullable=False, default=True, server_default=true())
+
     can_students_join_lab =  db.Column(db.Boolean, default=True)
     can_students_change_lab = db.Column(db.Boolean, default=True)
     can_tutors_change_lab = db.Column(db.Boolean, default=True)
@@ -551,6 +557,9 @@ class CourseConfig(db.Model):
     @property
     def json(self):
         return {
+            "showLab": self.show_lab,
+            "showDiscussion": self.show_disc,
+            "showTutoring": self.show_tutoring,
             "canStudentsJoinLab": self.can_students_join_lab,
             "canStudentsChangeLab": self.can_students_change_lab,
             "canTutorsChangeLab": self.can_tutors_change_lab,
