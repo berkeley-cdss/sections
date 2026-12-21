@@ -1,5 +1,5 @@
 import "bootstrap/dist/css/bootstrap.css";
-import { useCallback, useContext, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import * as React from "react";
 import Alert from "react-bootstrap/Alert";
 import Button from "react-bootstrap/Button";
@@ -24,7 +24,7 @@ import useBareAPI from "./useAPI";
 import AddStudentModal from "./AddStudentModal";
 import ResetSectionsModal from "./ResetSectionsModal";
 import StudentSearch from "./StudentSearch";
-import SyncBcoursesModal from "./SyncBcoursesModal";
+import ShowSyncContext from "./ShowSyncContext";
 import MergeStudentsModal from "./MergeStudentsModal";
 import MessageContext from "./MessageContext";
 
@@ -157,7 +157,9 @@ export default function AdminPage(): React.ReactNode {
 
   const [showImportSectionsModal, setShowImportSectionsModal] = useState(false);
   const [showImportEnrollmentModal, setShowImportEnrollmentModal] = useState(false);
-  const [showSyncBcoursesModal, setShowSyncBcoursesModal] = useState(false);
+  const setShowSync = useContext(ShowSyncContext);
+  // The dialog isn't part of this page, so close it on leaving.
+  useEffect(() => () => setShowSync(false), [setShowSync]);
   const [showMergeStudentsModal, setShowMergeStudentsModal] = useState(false);
   const [message, setMessage] = useState(config.message);
   const [staffUrl, setStaffUrl] = useState(config.staffUrl ?? "");
@@ -376,7 +378,7 @@ export default function AdminPage(): React.ReactNode {
                 capacity.
               </p>
               <p>
-                <Button variant="secondary" onClick={() => setShowSyncBcoursesModal(true)}>
+                <Button variant="secondary" onClick={() => setShowSync(true)}>
                   Sync bCourses Students
                 </Button>{" "}
                 <Button variant="secondary" onClick={() => setShowImportSectionsModal(true)}>
@@ -487,7 +489,6 @@ export default function AdminPage(): React.ReactNode {
         show={showImportEnrollmentModal}
         onClose={() => setShowImportEnrollmentModal(false)}
       />
-      <SyncBcoursesModal show={showSyncBcoursesModal} onClose={() => setShowSyncBcoursesModal(false)} />
       <MergeStudentsModal show={showMergeStudentsModal} onClose={() => setShowMergeStudentsModal(false)} />
     </Container>
   );
