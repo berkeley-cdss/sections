@@ -505,17 +505,13 @@ def test_a_sync_goes_on_while_its_dialog_is_closed(site):
     site.wait(lambda: site.driver.execute_script(held) == 1)
     close_dialog(site, dialog)
 
-    # Reopened before it's done, the dialog is as it was, and shows the result.
+    # Reopened before it's done, the dialog is as it was.
     dialog = open_sync_dialog(site)
     assert not site.button("Syncing…", dialog).is_enabled()
-    site.driver.execute_script("window.release(0, 'bCourses is down.')")
-    site.wait(lambda: "bCourses is down." in dialog.text)
-    site.click("Sync", dialog)
-    site.wait(lambda: site.driver.execute_script(held) == 2)
     close_dialog(site, dialog)
 
     # Closed, the page says it's done, and the dialog has the details.
-    site.driver.execute_script("window.release(1)")
+    site.driver.execute_script("window.release(0)")
     site.wait(lambda: site.driver.find_elements(By.CSS_SELECTOR, ".page-messages .alert-success"))
     assert site.has_text("For the details, open “Sync bCourses Students” on the Admin page.")
     dialog = open_sync_dialog(site)
@@ -537,6 +533,29 @@ def test_a_sync_check_that_fails_after_closing_is_forgotten(site):
     site.driver.execute_script("window.release(1)")
     site.wait(lambda: "This will add 2" in dialog.text)
     assert not site.has_text("The earlier check failed.")
+
+
+def test_reopening_the_sync_dialog_during_a_check_checks_again(site, database):
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    site.click("Roster Management", site.find('//*[@role="tablist"]'))
+    site.driver.execute_script(HOLD_ANSWERS, "preview_bcourses_sync")
+    held = "return window.held.length"
+    dialog = open_sync_dialog(site)
+    site.wait(lambda: site.driver.execute_script(held) == 1)
+    close_dialog(site, dialog)
+    # Changes what a sync would do, after the server answered the first check.
+    with database() as session:
+        dropped = User(email="dropped@example.com", name="Dropped")
+        dropped.set_role(str(COURSE), is_staff=False)
+        session.add(dropped)
+        session.commit()
+
+    dialog = open_sync_dialog(site)
+    site.driver.execute_script("window.release(0)")
+    site.wait(lambda: site.driver.execute_script(held) == 2)
+    assert "Checking bCourses" in dialog.text
+    site.driver.execute_script("window.release(1)")
+    site.wait(lambda: "This will add 2 and remove 1 students" in dialog.text)
 
 
 def test_a_failed_sync_shows_why_next_to_the_button(site):
@@ -561,7 +580,10 @@ def test_a_failed_sync_shows_why_next_to_the_button(site):
             const box = arguments[0].getBoundingClientRect();
             return box.top >= 0 && box.bottom <= window.innerHeight;
         """, alert)
-        assert site.button("Sync", dialog).is_enabled()
+        # The sync went through on the server, though its answer said otherwise, so the
+        # dialog checks again, and still says what went wrong.
+        site.wait(lambda: "This course's students already match bCourses." in dialog.text)
+        assert "bCourses is down." in dialog.text
     finally:
         site.driver.set_window_size(size["width"], size["height"])
 
