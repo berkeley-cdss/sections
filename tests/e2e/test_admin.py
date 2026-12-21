@@ -325,3 +325,71 @@ def test_copying_students_to_drop_says_when_there_are_none(site):
     site.click("Copy Students To Drop (Tutoring)")
     alert = site.find('//*[contains(@class, "alert")][contains(., "No students need to be dropped")]')
     assert "alert-info" in alert.get_attribute("class")
+
+
+def test_messages_are_in_view_when_scrolled_down(site):
+    size = site.driver.get_window_size()
+    site.visit(f"{OFFERING}/admin", TEACHER)  # sign in before shrinking the window
+    try:
+        for width, height in [(1280, 600), (500, 600)]:
+            site.driver.set_window_size(width, height)
+            site.visit(f"{OFFERING}/admin", TEACHER)
+            site.click("Roster Management", site.find('//*[@role="tablist"]'))
+            button = site.button("Copy Students To Drop (Tutoring)")
+            # Make sure the page is long enough to scroll its top out of view, whatever is on it.
+            site.driver.execute_script("document.body.style.paddingBottom = '2000px';"
+                                       "window.scrollTo({top: arguments[0].getBoundingClientRect().top - 150, "
+                                       "behavior: 'instant'});", button)
+            assert site.driver.execute_script("return window.scrollY") > 0
+            button.click()
+            alert = site.find('//*[@role="alert"][contains(., "No students need to be dropped")]')
+            in_view = """
+                const box = arguments[0].getBoundingClientRect();
+                return window.scrollY > 0 && box.top >= 0 && box.left >= 0
+                  && box.bottom <= window.innerHeight && box.right <= document.documentElement.clientWidth;
+            """
+            site.wait(lambda: site.driver.execute_script(in_view, alert))
+            alert.find_element(By.CSS_SELECTOR, ".btn-close").click()
+            site.wait(lambda: not site.has_text("No students need to be dropped"))
+    finally:
+        site.driver.set_window_size(size["width"], size["height"])
+
+
+def test_messages_do_not_cover_the_header(site):
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    site.click("Roster Management", site.find('//*[@role="tablist"]'))
+    site.click("Copy Students To Drop (Tutoring)")
+    alert = site.find('//*[@role="alert"][contains(., "No students need to be dropped")]')
+    header = site.driver.find_element(By.CSS_SELECTOR, ".navbar-sections")
+    assert alert.rect["y"] >= header.rect["y"] + header.rect["height"]
+
+    # The menu opens over the message. A click on something covered up fails.
+    site.click("Oski Bear")
+    site.click("Log out")
+    site.wait(lambda: OFFERING not in site.driver.current_url)
+
+
+def test_messages_do_not_cover_dialogs_and_the_newest_is_first(site):
+    size = site.driver.get_window_size()
+    site.visit(f"{OFFERING}/admin", TEACHER)  # sign in before shrinking the window
+    try:
+        site.driver.set_window_size(500, 700)
+        field = site.find('//input[@id="staff-url"]')
+        field.send_keys("not a link")
+        site.click("Save", field.find_element(By.XPATH, ".."))
+        site.find('//*[@role="alert"]')
+        # Not a real click: at this width the message covers the tab.
+        site.driver.execute_script("arguments[0].click()", site.button("Roster Management"))
+        button = site.button("Copy Students To Drop (Tutoring)")
+        site.driver.execute_script("arguments[0].scrollIntoView({block: 'end', behavior: 'instant'});", button)
+        button.click()
+        site.wait(lambda: len(site.driver.find_elements(By.CSS_SELECTOR, ".page-messages .alert")) == 2)
+        assert "No students need to be dropped" in site.find('//*[@role="alert"]').text
+
+        site.driver.execute_script("arguments[0].click()", site.button("Merge Students"))
+        dialog = site.find('//*[@role="dialog"]')
+        # A click on something covered up fails.
+        dialog.find_element(By.CSS_SELECTOR, ".modal-header .btn-close").click()
+        site.wait(lambda: not site.driver.find_elements(By.XPATH, '//*[@role="dialog"]'))
+    finally:
+        site.driver.set_window_size(size["width"], size["height"])

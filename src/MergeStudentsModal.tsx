@@ -2,7 +2,7 @@ import { useCallback, useContext, useMemo, useRef, useState } from "react";
 import Button from "react-bootstrap/Button";
 import Form from "react-bootstrap/Form";
 import Modal from "react-bootstrap/Modal";
-import MessageContext, { type Message } from "./MessageContext";
+import MessageContext, { newMessage, type Message } from "./MessageContext";
 import Messages from "./Messages";
 import useStateAPI from "./useStateAPI";
 
@@ -19,7 +19,7 @@ export default function MergeStudentsModal({ show, onClose }: Props) {
   const modalMessages = useMemo(
     () => ({
       pushMessage: (text: string) =>
-        setErrors((current) => current.concat([{ text, variant: "danger" }])),
+        setErrors((current) => current.concat([newMessage(text)])),
     }),
     [],
   );
