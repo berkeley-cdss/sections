@@ -54,12 +54,14 @@ export default function PageMessages({ messages, onDismiss, onClear }: Props) {
   return (
     <div className="page-messages">
       <div className="page-messages-list" ref={list}>
+        <Messages messages={messages} onDismiss={onDismiss} />
+        {/* Below the messages, so that it doesn't appear where one's X was, just
+            as someone clicks it. */}
         {messages.length > 1 && (
-          <Button variant="secondary" size="sm" className="d-block ms-auto mb-2" onClick={onClear}>
+          <Button variant="secondary" size="sm" className="page-messages-clear" onClick={onClear}>
             Clear all
           </Button>
         )}
-        <Messages messages={messages} onDismiss={onDismiss} />
       </div>
     </div>
   );

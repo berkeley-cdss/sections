@@ -648,6 +648,17 @@ def test_messages_go_away_after_a_while_but_errors_stay(site):
     assert BAD_URL in messages(site)[0]
 
 
+def test_clear_all_doesnt_appear_where_a_messages_x_was(site):
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    send_info(site)
+    x = site.find('//*[@role="alert"]//button').rect
+    send_error(site)
+    clear_all = site.button("Clear all").rect
+    assert clear_all["y"] >= x["y"] + x["height"]
+    assert clear_all["y"] >= max(alert.rect["y"] + alert.rect["height"] for alert in
+                                 site.driver.find_elements(By.CSS_SELECTOR, ".page-messages .alert"))
+
+
 def test_closing_a_message_with_the_mouse_doesnt_stop_the_clock(site):
     site.visit(f"{OFFERING}/admin", TEACHER)
     site.driver.execute_script(FAST_TIMERS)
@@ -691,7 +702,13 @@ def test_messages_other_than_errors_clear_on_another_page(site, database):
     site.wait(lambda: len(messages(site)) == 1)
     send_info(site)  # another tab of the same page
     site.wait(lambda: len(messages(site)) == 2)
-    site.click("Lab", site.driver.find_element(By.CSS_SELECTOR, ".navbar-sections"))
+    # Not one that's just appeared, which may be about something else.
+    header = site.driver.find_element(By.CSS_SELECTOR, ".navbar-sections")
+    site.click("Lab", header)
+    site.wait(lambda: site.driver.current_url.endswith("/lab"))
+    assert len(messages(site)) == 2
+    site.driver.execute_script("const now = Date.now; Date.now = () => now() + 10000;")
+    site.click("Discussion", header)
     site.wait(lambda: len(messages(site)) == 1)
     assert BAD_URL in messages(site)[0]
 

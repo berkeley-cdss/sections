@@ -38,6 +38,9 @@ function SectionRoute() {
   return <SectionPage id={nullThrows(id)} />;
 }
 
+// A message this new may not have been read yet when the page changes.
+const NEW_MESSAGE_MS = 5000;
+
 export default function App(): React.ReactNode {
   const [messages, setMessages] = useState<Array<Message>>([]);
 
@@ -52,8 +55,11 @@ export default function App(): React.ReactNode {
     []
   );
   const clearMessages = useCallback(() => setMessages([]), []);
-  const clearNonErrors = useCallback(
-    () => setMessages((currMessages) => currMessages.filter((message) => message.variant === "danger")),
+  const clearOldMessages = useCallback(
+    () =>
+      setMessages((currMessages) =>
+        currMessages.filter(({ variant, sentAt }) => variant === "danger" || Date.now() - sentAt < NEW_MESSAGE_MS)
+      ),
     []
   );
 
@@ -64,7 +70,7 @@ export default function App(): React.ReactNode {
         messages={messages}
         dismissMessage={dismissMessage}
         clearMessages={clearMessages}
-        clearNonErrors={clearNonErrors}
+        clearOldMessages={clearOldMessages}
       />
     </MessageContext.Provider>
   );
@@ -74,21 +80,22 @@ type CourseAppProps = {
   messages: Array<Message>;
   dismissMessage: (id: number) => void;
   clearMessages: () => void;
-  clearNonErrors: () => void;
+  clearOldMessages: () => void;
 };
 
-// Clears the messages that aren't errors when the page changes. Errors stay until
-// they're closed: one may be about something other than the page being left,
-// such as a bCourses sync that went on after its dialog closed.
-function ClearMessagesOnNavigation({ clearNonErrors }: { clearNonErrors: () => void }) {
+// Clears the messages from before when the page changes. Errors stay until
+// they're closed, and new messages stay until their time is up: they may be about
+// something other than the page being left, such as an import or a bCourses sync
+// that went on after its dialog closed.
+function ClearMessagesOnNavigation({ clearOldMessages }: { clearOldMessages: () => void }) {
   const { pathname } = useLocation();
   const lastPathname = useRef(pathname);
   useEffect(() => {
     if (pathname !== lastPathname.current) {
       lastPathname.current = pathname;
-      clearNonErrors();
+      clearOldMessages();
     }
-  }, [pathname, clearNonErrors]);
+  }, [pathname, clearOldMessages]);
   return null;
 }
 
@@ -96,7 +103,7 @@ function CourseApp({
   messages,
   dismissMessage,
   clearMessages,
-  clearNonErrors,
+  clearOldMessages,
 }: CourseAppProps): React.ReactNode {
   const [state, setState] = useState<State | null>(null);
   const [showSync, setShowSync] = useState(false);
@@ -225,7 +232,7 @@ function CourseApp({
           </Navbar.Collapse>
         </Container>
       </Navbar>
-      <ClearMessagesOnNavigation clearNonErrors={clearNonErrors} />
+      <ClearMessagesOnNavigation clearOldMessages={clearOldMessages} />
       <main>
         {messages.length > 0 && (
           <PageMessages messages={messages} onDismiss={dismissMessage} onClear={clearMessages} />
