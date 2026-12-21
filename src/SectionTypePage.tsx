@@ -152,7 +152,7 @@ export default function SectionTypePage({ sectionName, noun }: Props): React.Rea
       <Container>
         {sortedIntervals.length !== 0 ? (
           <ToggleSwitch
-            defaultChecked={toggleUseLocalDefault}
+            checked={toggleUseLocalDefault}
             offText="Pacific"
             onText="Local"
             onChange={updateTimePreferences}

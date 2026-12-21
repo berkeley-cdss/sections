@@ -30,14 +30,17 @@ STUDENT_ID = 2
 OFFERING = f"/offerings/{COURSE}"
 
 # Counts the page's API requests in flight, so tests can wait for the course
-# pages' data to load. It runs before the page's own scripts.
+# pages' data to load. It runs before the page's own scripts. In a block, as a
+# top-level `const fetch` would be what the page's own calls to fetch() use.
 COUNT_FETCHES = """
-window.pendingFetches = 0;
-const fetch = window.fetch;
-window.fetch = (...args) => {
-  window.pendingFetches++;
-  return fetch(...args).finally(() => window.pendingFetches--);
-};
+{
+  window.pendingFetches = 0;
+  const fetch = window.fetch;
+  window.fetch = (...args) => {
+    window.pendingFetches++;
+    return fetch(...args).finally(() => window.pendingFetches--);
+  };
+}
 """
 LOADED = """
 return document.readyState === 'complete' && window.pendingFetches === 0

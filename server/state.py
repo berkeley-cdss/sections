@@ -1021,7 +1021,9 @@ def create_state_client(app: flask.Flask):
                     raise ConfirmUnavailable(
                         f"{SECTION_TYPE_NAMES[setting]} sections are turned off for this course. To turn on "
                         f"{', '.join(turned_on)} anyway, send confirm_unavailable: true.")
-            if kwargs.get(setting) is False:
+            # Not if it was off already (a stale page, a script): that would undo
+            # what an admin has confirmed since.
+            if was_on and kwargs.get(setting) is False:
                 for permission in permissions:
                     kwargs.setdefault(permission, False)
         for key, value in kwargs.items():

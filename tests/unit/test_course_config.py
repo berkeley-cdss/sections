@@ -121,6 +121,14 @@ class StaffUrlTests(CourseTestCase):
         self.assertTrue(self.api("update_config", can_students_join_disc=True).get_json()["success"])
         self.assertTrue(self.api("update_config", show_lab=True, can_students_join_lab=True).get_json()["success"])
 
+    def test_turning_a_type_off_again_keeps_what_was_confirmed(self):
+        self.make_staff_admin()
+        self.course_config()
+        self.api("update_config", show_lab=False)
+        self.api("update_config", can_students_join_lab=True, confirm_unavailable=True)
+        self.assertTrue(self.api("update_config", show_lab=False).get_json()["success"])
+        self.assertTrue(self.course_config()["canStudentsJoinLab"])
+
     def test_confirmation_must_be_true_or_false(self):
         self.make_staff_admin()
         self.course_config()

@@ -282,14 +282,16 @@ export default function AdminPage(): React.ReactNode {
       return false;
     }
     // This page is out of date: the type was turned off since it loaded, e.g.
-    // by another admin. Ask, and show the current settings.
-    for (const tab of TABS) {
-      const setting = tab.settings.find(({ dbKey }) => dbKey in args);
-      if (setting != null) {
-        askToConfirm(tab, setting);
+    // by another admin. Show the current settings, then ask: asking first, the
+    // refresh could finish after the confirmed change and undo it on the page.
+    refreshState().then(() => {
+      for (const tab of TABS) {
+        const setting = tab.settings.find(({ dbKey }) => dbKey in args);
+        if (setting != null) {
+          askToConfirm(tab, setting);
+        }
       }
-    }
-    refreshState();
+    });
     return true;
   });
 
@@ -297,14 +299,12 @@ export default function AdminPage(): React.ReactNode {
     // The "can" settings let people change sections. Turning the type off turned them off.
     if (value && setting.configKey.startsWith("can")) {
       if (config[tab.showKey]) {
-        updatePermission({ [setting.dbKey]: true });
-      } else {
-        askToConfirm(tab, setting);
+        return updatePermission({ [setting.dbKey]: true });
       }
-      // The switch turns on once it's saved, as the server may ask to confirm first.
-      return false;
+      askToConfirm(tab, setting);
+      return;
     }
-    updateConfig({ [setting.dbKey]: value });
+    return updateConfig({ [setting.dbKey]: value });
   };
 
   const renderTabContent = (tab: SettingsTab) => (
@@ -321,7 +321,7 @@ export default function AdminPage(): React.ReactNode {
             <td>{setting.label}</td>
             <td>
               <ToggleSwitch
-                defaultChecked={config[setting.configKey]}
+                checked={config[setting.configKey]}
                 onChange={(value) => changeSetting(tab, setting, value)}
               />
             </td>

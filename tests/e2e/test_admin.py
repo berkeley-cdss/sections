@@ -126,8 +126,21 @@ def test_admin_confirms_when_the_type_was_turned_off_since_the_page_loaded(site,
         row = site.find('//tr[contains(., "Should students be able to enroll in lab sections?")]')
         return row.find_element(By.CSS_SELECTOR, 'input[type="checkbox"]')
 
+    # Even a slow refresh finishes before the page asks, so it can't undo the confirmed change.
+    site.driver.execute_script("""
+        const fetch = window.fetch;
+        window.fetch = async (url, ...args) => {
+          const response = await fetch(url, ...args);
+          if (url.endsWith("/refresh_state")) {
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            window.refreshed = true;
+          }
+          return response;
+        };
+    """)
     switch().click()
     dialog = site.find('//*[@role="dialog"]')
+    assert site.driver.execute_script("return window.refreshed") is True
     assert "Lab sections are turned off" in dialog.text
     assert config(database).can_students_join_lab is False
     assert not switch().is_selected()
@@ -136,6 +149,31 @@ def test_admin_confirms_when_the_type_was_turned_off_since_the_page_loaded(site,
     site.click("Turn on anyway", dialog)
     site.wait(lambda: switch().is_selected())
     assert config(database).can_students_join_lab is True
+
+
+def test_a_switch_goes_back_when_its_change_isnt_saved(site, database):
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    site.click("Lab", site.find('//*[@role="tablist"]'))
+    row = site.find('//tr[contains(., "Should students be able to enroll in lab sections?")]')
+    switch = row.find_element(By.CSS_SELECTOR, 'input[type="checkbox"]')
+    site.driver.execute_script("""
+        const fetch = window.fetch;
+        window.fetch = () => {
+          window.fetch = fetch;
+          return Promise.reject(new TypeError("offline"));
+        };
+    """)
+    switch.click()
+    site.wait(lambda: site.has_text("Couldn't reach Sections."))
+    site.wait(switch.is_selected)
+    assert config(database).can_students_join_lab is True
+
+    # It still works afterwards, both ways.
+    for value in (False, True):
+        switch.click()
+        site.wait(lambda: config(database).can_students_join_lab is value)
+        site.settle()
+        assert switch.is_selected() is value
 
 
 def students(database):
