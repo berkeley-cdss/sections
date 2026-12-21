@@ -1,9 +1,11 @@
 """A course admin changing the course's settings, and what students see as a result."""
 
 import json
+import time
 import urllib.error
 import urllib.request
 
+from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
 
 from server.models import CourseConfig, Section, User
@@ -396,3 +398,91 @@ def test_a_failed_sync_shows_why_next_to_the_button(site):
         assert site.button("Sync", dialog).is_enabled()
     finally:
         site.driver.set_window_size(size["width"], size["height"])
+
+
+# Makes long timers 20 times as fast: 30 seconds take 1.5.
+FAST_TIMERS = """
+    const setTimeout = window.setTimeout;
+    window.setTimeout = (f, ms, ...args) => setTimeout(f, ms > 10000 ? ms / 20 : ms, ...args);
+"""
+NONE_TO_DROP = "No students need to be dropped from tutoring."
+BAD_URL = "The staff page URL must be a web address"
+
+
+def messages(site):
+    """The page's messages, from the top."""
+    return [alert.text for alert in site.driver.find_elements(By.CSS_SELECTOR, ".page-messages .alert")]
+
+
+def send_error(site):
+    site.click("General", site.find('//*[@role="tablist"]'))
+    field = site.find('//input[@id="staff-url"]')
+    field.clear()
+    field.send_keys("not a link")
+    site.click("Save", field.find_element(By.XPATH, ".."))
+
+
+def send_info(site):
+    site.click("Roster Management", site.find('//*[@role="tablist"]'))
+    site.click("Copy Students To Drop (Tutoring)")
+
+
+def test_messages_go_away_after_a_while_but_errors_stay(site):
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    site.driver.execute_script(FAST_TIMERS)
+    send_error(site)
+    site.wait(lambda: len(messages(site)) == 1)
+    send_info(site)
+    site.wait(lambda: len(messages(site)) == 2)
+    info = site.find(f'//*[@role="alert"][contains(., "{NONE_TO_DROP}")]')
+    # Not while the mouse is on it, or focus is in it.
+    ActionChains(site.driver).move_to_element(info).perform()
+    time.sleep(2.5)
+    assert len(messages(site)) == 2
+    site.driver.execute_script("arguments[0].focus()", info.find_element(By.CSS_SELECTOR, ".btn-close"))
+    ActionChains(site.driver).move_to_element(site.button("Merge Students")).perform()
+    time.sleep(2.5)
+    assert len(messages(site)) == 2
+
+    site.driver.execute_script("document.activeElement.blur()")
+    site.wait(lambda: len(messages(site)) == 1)
+    time.sleep(2.5)
+    assert BAD_URL in messages(site)[0]
+
+
+def test_repeated_messages_show_once_with_a_count(site):
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    send_info(site)
+    site.wait(lambda: messages(site) == [NONE_TO_DROP])
+    send_error(site)
+    site.wait(lambda: len(messages(site)) == 2)
+    send_info(site)
+    # Back on top, since it's the latest.
+    site.wait(lambda: messages(site)[0] == f"{NONE_TO_DROP} ×2")
+    assert len(messages(site)) == 2
+
+    site.click("Clear all")
+    site.wait(lambda: messages(site) == [])
+
+
+def test_messages_clear_on_another_page_but_not_on_a_redirect(site, database):
+    with database() as session:
+        session.get(Section, LAB_ID).students = []
+        session.commit()
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    send_error(site)
+    site.wait(lambda: len(messages(site)) == 1)
+    send_info(site)  # another tab of the same page
+    site.wait(lambda: len(messages(site)) == 2)
+    site.click("Lab", site.driver.find_element(By.CSS_SELECTOR, ".navbar-sections"))
+    site.wait(lambda: messages(site) == [])
+
+    # A section that couldn't be deleted redirects home, where the error says why.
+    site.visit(f"{OFFERING}/section/{LAB_ID}", TEACHER)
+    site.click("Roster", site.find('//*[@role="tablist"]'))
+    site.driver.execute_script(HOLD_ANSWERS, "delete_section")
+    site.click("Delete Section")
+    site.wait(lambda: site.driver.execute_script("return window.held.length") == 1)
+    site.driver.execute_script("window.release(0, 'It has students.')")
+    site.wait(lambda: site.driver.current_url.rstrip("/") == f"{site.base_url}{OFFERING}")
+    site.wait(lambda: messages(site) == ["It has students."])

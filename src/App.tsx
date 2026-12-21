@@ -7,7 +7,7 @@ import Nav from "react-bootstrap/Nav";
 import Navbar from "react-bootstrap/Navbar";
 import NavDropdown from "react-bootstrap/NavDropdown";
 import Spinner from "react-bootstrap/Spinner";
-import { BrowserRouter as Router, Link, Route, Routes, useParams } from "react-router-dom";
+import { BrowserRouter as Router, Link, Route, Routes, useLocation, useNavigationType, useParams } from "react-router-dom";
 import LabPage from "./LabPage";
 import DiscPage from "./DiscPage";
 import TutoringPage from "./TutoringPage";
@@ -17,7 +17,7 @@ import HistoryPage from "./HistoryPage";
 import MainPage from "./MainPage";
 
 import "bootstrap/dist/css/bootstrap.css";
-import MessageContext, { newMessage, type Message, type MessageVariant } from "./MessageContext";
+import MessageContext, { addMessage, newMessage, type Message, type MessageVariant } from "./MessageContext";
 import Messages from "./Messages";
 import type { ID, Section, State } from "./models";
 import nullThrows from "./nullThrows";
@@ -40,26 +40,48 @@ export default function App(): React.ReactNode {
 
   const pushMessage = useCallback(
     (text: string, variant?: MessageVariant) =>
-      // Newest first, so a new one is in view even if there are too many to fit.
-      setMessages((currMessages) => [newMessage(text, variant), ...currMessages]),
+      setMessages((currMessages) => addMessage(currMessages, newMessage(text, variant))),
     []
   );
 
-  // Provided above CourseApp so that its own API calls, including the first
-  // load, can show their errors.
+  const dismissMessage = useCallback(
+    (id: number) => setMessages((currMessages) => currMessages.filter((message) => message.id !== id)),
+    []
+  );
+  const clearMessages = useCallback(() => setMessages([]), []);
+
   return (
     <MessageContext.Provider value={{ pushMessage }}>
-      <CourseApp messages={messages} setMessages={setMessages} />
+      {/* Below the provider so that its own API calls, including the first load, can show their errors. */}
+      <CourseApp messages={messages} dismissMessage={dismissMessage} clearMessages={clearMessages} />
     </MessageContext.Provider>
   );
 }
 
 type CourseAppProps = {
   messages: Array<Message>;
-  setMessages: (messages: Array<Message>) => void;
+  dismissMessage: (id: number) => void;
+  clearMessages: () => void;
 };
 
-function CourseApp({ messages, setMessages }: CourseAppProps): React.ReactNode {
+// Clears the messages when someone goes to another page. A redirect keeps them:
+// it may be from the action that a message is about.
+function ClearMessagesOnNavigation({ clearMessages }: { clearMessages: () => void }) {
+  const { pathname } = useLocation();
+  const navigationType = useNavigationType();
+  const lastPathname = useRef(pathname);
+  useEffect(() => {
+    if (pathname !== lastPathname.current) {
+      lastPathname.current = pathname;
+      if (navigationType !== "REPLACE") {
+        clearMessages();
+      }
+    }
+  }, [pathname, navigationType, clearMessages]);
+  return null;
+}
+
+function CourseApp({ messages, dismissMessage, clearMessages }: CourseAppProps): React.ReactNode {
   const [state, setState] = useState<State | null>(null);
 
   const updateState = (newState: State) => {
@@ -180,11 +202,17 @@ function CourseApp({ messages, setMessages }: CourseAppProps): React.ReactNode {
           </Navbar.Collapse>
         </Container>
       </Navbar>
+      <ClearMessagesOnNavigation clearMessages={clearMessages} />
       <main>
         {messages.length > 0 && (
           <div className="page-messages">
             <div className="page-messages-list">
-              <Messages messages={messages} onChange={setMessages} />
+              {messages.length > 1 && (
+                <Button variant="secondary" size="sm" className="d-block ms-auto mb-2" onClick={clearMessages}>
+                  Clear all
+                </Button>
+              )}
+              <Messages messages={messages} onDismiss={dismissMessage} />
             </div>
           </div>
         )}
