@@ -1,6 +1,8 @@
 """Importing sections and enrollment from a spreadsheet, and importing sections again."""
 
+import csv
 import re
+from io import StringIO
 from unittest.mock import patch
 
 from sqlalchemy import event
@@ -186,6 +188,33 @@ class EnrollmentImportTests(CourseTestCase):
         self.assertEqual(student.email, "new@test")
         self.assertEqual([s.id for s in student.sections], [self.second_id])
         self.assertIn("cs61a", student.student_offerings)
+
+    def test_an_export_can_be_imported_again(self):
+        self.make_staff_admin()
+        known = db.session.get(User, self.known_id)
+        with_ta = db.session.get(Section, self.section_id)
+        # No TA, a location that's exported with an apostrophe before it, and a start with seconds.
+        no_ta = Section(course="cs61a", name="Discussion", location="-1 Evans", description="", capacity=30,
+                        can_self_enroll=True, start_time=parse_time_string("Th", "2:15:30 PM"),
+                        end_time=parse_time_string("Th", "3:00 PM"))
+        no_location = Section(course="cs61a", name="Tutoring", location=None, description="", capacity=5,
+                              can_self_enroll=True, start_time=parse_time_string("F", "12:00 PM"),
+                              end_time=parse_time_string("F", "1:00 PM"))
+        no_location.staff = with_ta.staff
+        known.sections.extend([with_ta, no_ta, no_location])
+        db.session.add_all([no_ta, no_location])
+        db.session.commit()
+        expected = {with_ta.id, no_ta.id, no_location.id}
+
+        exported = self.api("export_rosters").get_json()["data"]["custom"]["rosters"]
+        header, *rows = csv.reader(StringIO(exported))
+        self.assertEqual(header, ENROLLMENT_HEADER)
+        self.assertEqual(len(rows), 3)
+        db.session.get(User, self.known_id).sections = []
+        db.session.commit()
+
+        self.import_rows(*rows)
+        self.assertEqual({s.id for s in db.session.get(User, self.known_id).sections}, expected)
 
     def test_a_row_must_match_exactly_one_section(self):
         # A copy of the second lab: same staff, type, time and place.
@@ -407,12 +436,14 @@ class SheetImportStaffTests(CourseTestCase):
         self.assertEqual(self.import_cs61a_sections(self.lab_row("  brand-new@test ")), (1, 0))
         self.assertIn("cs61a", User.query.filter_by(email="brand-new@test").one().staff_offerings)
 
-    def test_enrollment_emails_cant_be_blank(self):
+    def test_enrollment_emails_are_checked(self):
         section = db.session.get(Section, self.section_id)
         section.start_time = parse_time_string("M", "10:00a")
         db.session.commit()
         for student, staff, message in (("", "staff@test", "Student Email is blank."),
-                                        ("new-student@test", " ", "Staff Email is blank."),
+                                        # Blank is a section with no TA, and this one has a TA.
+                                        ("new-student@test", " ", "No section matches no TA | Room |"),
+                                        ("new-student@test", "Staff", "Staff Email 'Staff' isn't an email address."),
                                         ("New Student", "staff@test",
                                          "Student Email 'New Student' isn't an email address.")):
             with self.subTest(student=student, staff=staff), \

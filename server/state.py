@@ -353,7 +353,8 @@ def berkeley_time(seconds: int) -> str:
 
 
 def section_day_and_start(section: Section) -> tuple[str, str]:
-    """The section's weekday ("M", "Th") and start time ("08:00a") in Berkeley."""
+    """The section's weekday ("M", "Th") and start time ("08:00a", or "08:00:15a"
+    if it has seconds) in Berkeley."""
     if not isinstance(section.start_time, (int, float)):
         return "", str(section.start_time or "")
     try:
@@ -361,7 +362,8 @@ def section_day_and_start(section: Section) -> tuple[str, str]:
     except (OverflowError, OSError, ValueError):
         return "", str(section.start_time)
     day = DAYS[dt.weekday()] if dt.weekday() < len(DAYS) else ""
-    return day, dt.strftime("%I:%M%p").lower().replace("m", "")
+    time_format = "%I:%M:%S%p" if dt.second else "%I:%M%p"
+    return day, dt.strftime(time_format).lower().replace("m", "")
 
 
 def describe_section(section: Section) -> str:
@@ -1504,18 +1506,19 @@ def create_state_client(app: flask.Flask):
     @api
     @admin_required
     def export_rosters():
-        # Produce CSV based on Import Enrollment Form Style:
-        # Column titles are Student Email, Staff Email, Location, Day, Start, Type
+        """A row per student per section, with the columns import_enrollment
+        reads, so that an export can be imported again. Staff Email is blank for
+        a section with no TA."""
         out = StringIO()
         writer = csv.writer(out)
-        writer.writerow(["Student Email", "Staff Email", "Location", "Day", "Start", "Type"])
+        writer.writerow(["Student Email", "Student Name", "Staff Email", "Location", "Day", "Start", "Type"])
 
         for section in Section.query.filter_by(course=get_course()).all():
             staff_email = section.staff.email if section.staff else ""
             day, start = section_day_and_start(section)
             for student in section.students:
-                write_csv_row(writer, [student.email, staff_email, section.location or "", day, start,
-                                       section.name or ""])
+                write_csv_row(writer, [student.email, student.name, staff_email, section.location or "",
+                                       day, start, section.name or ""])
 
         csv_text = out.getvalue()
         return {

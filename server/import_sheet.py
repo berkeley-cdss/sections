@@ -313,14 +313,15 @@ def import_sections_from_url(url: str):
 def import_enrollment(data: Iterator):
     """Put each student on the sheet in their row's section, out of any other
     section of its type here, adding them to the offering (and to Sections) if
-    they're new. Fails, naming the row, if a row's staff member isn't on staff
-    here or no section here matches it.
+    they're new. A blank Staff Email names a section with no TA. Fails, naming
+    the row, if a row's staff member isn't on staff here or no section here
+    matches it.
 
     Everyone and every section the sheet names is read up front, in two
     queries, rather than a few queries per row."""
     course = get_course()
     rows = enrollment_rows(data)
-    people = people_by_email({email for row in rows for email in (row.student_email, row.staff_email)})
+    people = people_by_email({email for row in rows for email in (row.student_email, row.staff_email) if email})
     sections = sections_by_key(course)
     staff_check = StaffCheck()
     # Each section type's students, whose blocks on joining it end (as with
@@ -334,13 +335,15 @@ def import_enrollment(data: Iterator):
             student = people[row.student_email.lower()] = new_student(row)
         if not student.is_member_of(course):
             student.set_role(course, is_staff=False)
-        staff = people.get(row.staff_email.lower())
-        if staff is None or not staff.is_member_of(course):
-            raise Failure(f"Row {row.number}: {row.staff_email} isn't on staff in this course.")
-        try:
-            staff_check.check(staff, row.staff_email)
-        except Failure as failure:
-            raise Failure(f"Row {row.number}: {failure}")
+        staff = None
+        if row.staff_email:
+            staff = people.get(row.staff_email.lower())
+            if staff is None or not staff.is_member_of(course):
+                raise Failure(f"Row {row.number}: {row.staff_email} isn't on staff in this course.")
+            try:
+                staff_check.check(staff, row.staff_email)
+            except Failure as failure:
+                raise Failure(f"Row {row.number}: {failure}")
         section = row_section(row, staff, sections)
         moves.append((student, section))
         placed.setdefault(section.name, []).append(student)
@@ -367,20 +370,29 @@ class EnrollmentRow:
     number: int
     student_email: str
     student_name: str
-    staff_email: str
+    staff_email: str  # "" for a section with no TA
     location: str
     start_time: int
     section_type: str
 
 
+def undo_csv_safe(cell: str) -> str:
+    """The cell without the apostrophe that csv_safe (server/state.py) puts before
+    text a spreadsheet would run as a formula, such as the location "-1 Evans"."""
+    return cell[1:] if re.match(r"'[=+\-@\t\r]", cell) else cell
+
+
 def enrollment_rows(data: Iterator) -> List[EnrollmentRow]:
     """The Enrollment sheet's rows, checked: fails, naming the row, on a blank
-    or malformed email or a time that can't be read."""
+    student email, a malformed email or a time that can't be read."""
     header = process_header(EnrollmentHeader(), next(data))
     rows = []
     for number, row in enumerate(data, start=2):
+        row = [undo_csv_safe(cell) for cell in row]
         student_email = row_email(row, header.student_email_index, "Student Email", number)
-        staff_email = row_email(row, header.staff_email_index, "Staff Email", number)
+        staff_email = ""
+        if row[header.staff_email_index].strip():
+            staff_email = row_email(row, header.staff_email_index, "Staff Email", number)
         try:
             start_time = parse_time_string(row[header.day_index], row[header.start_index], "Start time")
         except Failure as failure:
@@ -424,12 +436,12 @@ def new_student(row: EnrollmentRow) -> User:
     return student
 
 
-def row_section(row: EnrollmentRow, staff: User, sections: dict) -> Section:
+def row_section(row: EnrollmentRow, staff: User | None, sections: dict) -> Section:
     """The one section that ``row`` names, or a Failure naming the row."""
-    matches = sections.get((staff.id, row.section_type, row.start_time, row.location), [])
+    matches = sections.get((staff.id if staff else None, row.section_type, row.start_time, row.location), [])
     if len(matches) != 1:
         problem = "No section matches" if not matches else f"{len(matches)} sections match"
-        raise Failure(f"Row {row.number}: {problem} {row.staff_email} | {row.location} | "
+        raise Failure(f"Row {row.number}: {problem} {row.staff_email or 'no TA'} | {row.location} | "
                       f"{row_start(row.start_time)} | {row.section_type}, so {row.student_email} can't be put in it.")
     return matches[0]
 
