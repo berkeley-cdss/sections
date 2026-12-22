@@ -1,6 +1,6 @@
 # Operations
 
-How the Google Cloud projects behind Sections are set up, and where to look when something goes wrong. For how the app is built, released, rolled back and scaled, see [Deploying](developers.md#deploying).
+How the Google Cloud projects behind Sections are set up, and where to look when something goes wrong. For how the app is built, released, rolled back and scaled, see [Deploying](deploying.md).
 
 |  | Production | Staging | PR previews |
 | --- | --- | --- | --- |
@@ -33,7 +33,7 @@ For staging, use its project and service in the same command.
 
 ### Alerts
 
-There are none. If the site is down, look at the logs above and at `/health`: a 503 with a message about migrations means the database doesn't have a migration the code needs (see [Database Migrations](migrations.md)). If a release caused it, roll back (see [Deploying](developers.md#deploying)).
+There are none. If the site is down, look at the logs above and at `/health`: a 503 with a message about migrations means the database doesn't have a migration the code needs (see [Database Migrations](migrations.md)). If a release caused it, roll back (see [Deploying](deploying.md)).
 
 ### Backups
 
@@ -55,7 +55,7 @@ These are in [Secret Manager](https://console.cloud.google.com/security/secret-m
 | --- | --- | --- |
 | `sections-canvas-client-id`, `sections-canvas-client-secret` | The bCourses developer key, which signs people in | A faculty or staff member emails bcourseshelp@berkeley.edu. Only faculty and staff should ask for changes to the key (see [Canvas API Keys](../README.md#canvas-api-keys)). |
 | `sections-secret-key` | Flask's `SECRET_KEY`, which signs the session cookies | Make a new random one. Everyone is signed out, and has to sign in again. API keys keep working. |
-| `sections-c1c-api-username`, `sections-c1c-api-password` | The account for roster photos (see [Outbound Network](developers.md#outbound-network)) | Ask the Cal 1 Card office. |
+| `sections-c1c-api-username`, `sections-c1c-api-password` | The account for roster photos (see [Outbound Network](deploying.md#outbound-network)) | Ask the Cal 1 Card office. |
 
 To put a new value in production:
 
@@ -96,7 +96,7 @@ To change either rule, pass `gcloud artifacts repositories set-cleanup-policies`
 
 The workflow can't grant itself access, so these were done once, by hand. Production doesn't deploy, or can't be used, without any one of them. seating and oh have the same setup under their own names. Redo a step only for a new project, account, secret or service.
 
-The project, the Cloud SQL instance (with the `cloudsql.iam_authentication` flag on), the `github` workload identity pool and the [outbound network](developers.md#outbound-network) are shared with seating and oh, and aren't covered here.
+The project, the Cloud SQL instance (with the `cloudsql.iam_authentication` flag on), the `github` workload identity pool and the [outbound network](deploying.md#outbound-network) are shared with seating and oh, and aren't covered here.
 
 1. **The service accounts.** The app runs as `sections-app`, and the workflow deploys as `sections-gh-actions-deployer`.
 
@@ -139,7 +139,7 @@ The project, the Cloud SQL instance (with the `cloudsql.iam_authentication` flag
    ```
    gcloud iam service-accounts add-iam-policy-binding sections-gh-actions-deployer@production-cdss-web-apps.iam.gserviceaccount.com --project=production-cdss-web-apps --role=roles/iam.workloadIdentityUser --member=principal://iam.googleapis.com/projects/272077945922/locations/global/workloadIdentityPools/github/subject/repo:berkeley-cdss@54645544/sections@1348774563:environment:production
    ```
-8. **The deployer can deploy the service as `sections-app`, on the subnet.** The last command lets it put the service on `cloud-run-us-west1` (see [Outbound Network](developers.md#outbound-network)); without it, a deploy with `--subnet` is denied.
+8. **The deployer can deploy the service as `sections-app`, on the subnet.** The last command lets it put the service on `cloud-run-us-west1` (see [Outbound Network](deploying.md#outbound-network)); without it, a deploy with `--subnet` is denied.
 
    ```
    gcloud projects add-iam-policy-binding production-cdss-web-apps --member=serviceAccount:sections-gh-actions-deployer@production-cdss-web-apps.iam.gserviceaccount.com --role=roles/run.developer --condition=None

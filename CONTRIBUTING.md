@@ -1,6 +1,6 @@
 # Contributing
 
-To set up the app on your computer, see [Developing Sections](docs/developers.md). For how the code fits together, see [docs/development.md](docs/development.md).
+To set up the app on your computer, and for how the code fits together, see [Development](docs/development.md).
 
 If you're a new developer, you can make changes in a fork, or ask for write access to this repository on Slack, which any TA can do. PRs from forks don't get a preview.
 
@@ -31,4 +31,4 @@ Some changes need something more:
 
 ## Releases
 
-Merging doesn't change production. To release, publish a GitHub Release with a new tag on a commit that staging has deployed, numbered after the last one (`v1.0.3`, then `v1.0.4`). Only maintainers can make these tags, and someone listed as a reviewer has to approve the deploy. See [Deploying](docs/developers.md#deploying) first, for rolling back and for when not to release.
+Merging doesn't change production. To release, publish a GitHub Release with a new tag on a commit that staging has deployed, numbered after the last one (`v1.0.3`, then `v1.0.4`). Only maintainers can make these tags, and someone listed as a reviewer has to approve the deploy. See [Deploying](docs/deploying.md) first, for rolling back and for when not to release.
