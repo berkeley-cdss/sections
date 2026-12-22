@@ -6,13 +6,13 @@ Thank you for your interest in contributing to Sections.
 
 You can propose changes to Sections by:
 
-1. **Creating a branch** in this repository, or **forking** it
-   Working on a branch needs write access, which any TA can request on Slack.
-   Without write access, work in a fork. See GitHub's guide on forking:
-   https://help.github.com/articles/fork-a-repo/
+1. **Forking** this repository, or creating a **branch** in it
+   If you're a new developer, you can make changes in a fork, or ask for write access to this repository on Slack, which any TA can do.
    PRs from forks don't get a [preview](docs/developers.md#deploying).
+   See GitHub's guide on forking:
+   https://help.github.com/articles/fork-a-repo/
 
-2. **Making edits** in your branch or fork
+2. **Making edits** in your fork or branch
    See [Developing Sections](docs/developers.md) to set up the app locally. Examples of useful contributions include:
    - Fixing typos and broken features.
    - Implementing new features that will be useful for **all courses** using Sections. If you're unsure whether a feature fits, please open an [issue](https://github.com/berkeley-cdss/sections/issues) to start a discussion.
