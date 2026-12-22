@@ -494,7 +494,8 @@ export default function AdminPage(): React.ReactNode {
                   &ldquo;Export Section Assignments&rdquo; (CSV) has one row per student per section, in the format
                   &ldquo;Import Section Assignments&rdquo; reads, so you can export, edit the spreadsheet, and import
                   it back. To import it, put it in a Google Sheet, in a tab named &ldquo;Enrollment&rdquo;. A blank
-                  Staff Email means a section with no TA. Importing doesn&rsquo;t create sections, so they have to
+                  Staff Email means a section with no TA. The Section ID is only used to tell apart sections with the same
+                  type, TA, start time and location, so to move a student, change those columns. Importing doesn&rsquo;t create sections, so they have to
                   exist already. Students with no section assignments aren&rsquo;t in it.
                 </li>
                 <li>

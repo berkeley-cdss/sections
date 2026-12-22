@@ -1508,17 +1508,19 @@ def create_state_client(app: flask.Flask):
     def export_rosters():
         """A row per student per section, with the columns import_enrollment
         reads, so that an export can be imported again. Staff Email is blank for
-        a section with no TA."""
+        a section with no TA, and Section ID tells apart sections that are
+        otherwise the same."""
         out = StringIO()
         writer = csv.writer(out)
-        writer.writerow(["Student Email", "Student Name", "Staff Email", "Location", "Day", "Start", "Type"])
+        writer.writerow(["Student Email", "Student Name", "Staff Email", "Location", "Day", "Start", "Type",
+                         "Section ID"])
 
         for section in Section.query.filter_by(course=get_course()).all():
             staff_email = section.staff.email if section.staff else ""
             day, start = section_day_and_start(section)
             for student in section.students:
                 write_csv_row(writer, [student.email, student.name, staff_email, section.location or "",
-                                       day, start, section.name or ""])
+                                       day, start, section.name or "", section.id])
 
         csv_text = out.getvalue()
         return {
