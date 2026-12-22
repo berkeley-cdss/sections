@@ -1,11 +1,18 @@
-server/gcp-sections-export.sql
+# Local databases, copies of them, and exports
+*.db
+*.db.*
+*.sql
+!scripts/monorepo-transfer/link-offerings.sql
+*.log
+
 venv/
-server/app.db
 server/static/
 node_modules/
 build/
 deploy/
 .env
+# Written into the checkout by google-github-actions/auth during deploys
+gha-creds-*.json
 **/.DS_Store
 **/__pycache__
 # Cal 1 Card photos cached by the server (CACHE_DIR in server/config.py)
@@ -20,3 +27,9 @@ axe/
 
 # Screenshots of failed end to end tests (docs/e2e.md)
 e2e-screenshots/
+
+# Tool caches and local agent settings
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.claude/
