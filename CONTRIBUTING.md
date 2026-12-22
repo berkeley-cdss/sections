@@ -16,6 +16,12 @@ If you're unsure whether a change fits, open an [issue](https://github.com/berke
 
 Codecov also comments on each PR, and its check fails if the PR lowers the server tests' total coverage. That check isn't required to merge, but add tests rather than ignore it.
 
+## Guidelines
+
+- Aim for **singular, focused updates.** If your contribution spans multiple features, consider submitting separate PRs. For complex overhauls that can't be easily split, please keep maintainers in the loop to ensure a smooth merge.
+- Follow the existing **style and structure** of the code and docs.
+- Use **inclusive language**, both in your documentation and code.
+
 Some changes need something more:
 
 - **A new page** has to be added to the accessibility audit, or its tests fail (see [a11y.md](docs/a11y.md)).
