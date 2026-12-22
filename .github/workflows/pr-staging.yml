@@ -23,11 +23,13 @@ concurrency:
   group: preview-sections-pr-${{ github.event.number }}
   cancel-in-progress: true
 
-# Dependabot PRs get no preview: they run their own changed workflows before
-# review, so a bumped action would otherwise get the deployer's GCP access unreviewed.
+# Fork PRs get no OIDC token, and their code shouldn't run with staging secrets,
+# so previews only deploy for branches in this repository. Dependabot PRs are
+# skipped too: they run their own changed workflows before review, so a bumped
+# action would otherwise get the deployer's GCP access unreviewed.
 jobs:
   cleanup-preview-service:
-    if: github.event.action == 'closed' && github.event.pull_request.user.login != 'dependabot[bot]'
+    if: github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
       - id: auth
@@ -43,7 +45,7 @@ jobs:
             --quiet || true
 
   deploy-preview-service:
-    if: github.event.action != 'closed' && github.event.pull_request.user.login != 'dependabot[bot]'
+    if: github.event.action != 'closed' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
@@ -70,14 +72,20 @@ jobs:
           # Build as sections-build, which can only build (roles/run.builder), not as
           # the default compute account, which has Editor on the project.
           flags: '--allow-unauthenticated --service-account=sections-app@staging-cdss-web-apps.iam.gserviceaccount.com --build-service-account=projects/staging-cdss-web-apps/serviceAccounts/sections-build@staging-cdss-web-apps.iam.gserviceaccount.com --max-instances=3'
+          # Comments go here, not inside env_vars: the action passes every line of
+          # it to Cloud Run, splitting on commas, so a comment line there becomes a
+          # variable named after its text.
+          # - RUN_MIGRATIONS is never set: previews share the staging database.
+          # - PREVIEW_PR lets the app explain that a PR adding a migration can't run
+          #   as a preview.
+          # - CLOUD_SQL_INSTANCE, DB_USER, DB_NAME: Cloud SQL IAM database auth as
+          #   the service's own account; no password.
           env_vars: |
             FLASK_ENV=staging
-            # Lets the app explain that a PR adding a migration can't run as a preview.
             PREVIEW_PR=${{ github.event.number }}
             CANVAS_SERVER_URL=https://ucberkeley.test.instructure.com/
             ADMIN_OVERRIDE_CANVAS_COURSE_ID=1549197
             GOOGLE_SERVICE_ACCOUNT_EMAIL=sections-app@staging-cdss-web-apps.iam.gserviceaccount.com
-            # Cloud SQL IAM database auth as the service's own account; no password.
             CLOUD_SQL_INSTANCE=staging-cdss-web-apps:us-west1:staging-cdss-web-apps-2
             DB_USER=sections-app@staging-cdss-web-apps.iam
             DB_NAME=sections
