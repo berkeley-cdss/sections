@@ -11,6 +11,7 @@
 - **[Developing Sections](docs/developers.md):** local setup, the mock Canvas and the Canvas sandbox, roles and sign-in, and sample data.
 - **[Testing](docs/testing.md):** unit tests, coverage, and the [end to end tests](docs/e2e.md) and [accessibility audit](docs/a11y.md).
 - **[Database Migrations](docs/migrations.md):** changing the schema, and why PR previews can't run migrations.
+- **[Operations](docs/operations.md):** the Google Cloud setup, staging's settings, logs, backups and secrets.
 - **[API](docs/api.md):** calling Sections from scripts with a course API key.
 - **[Contributing](CONTRIBUTING.md):** how to propose a change.
 

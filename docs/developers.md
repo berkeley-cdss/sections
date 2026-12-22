@@ -93,42 +93,7 @@ Use "Mango 101 (Deokpy Section)" (Canvas course `157` on the sandbox), with `MOC
   - Reject a deploy you won't approve before tagging again. A run waiting for approval holds up later ones, and a third tag silently cancels the second's run.
   - The workflow sets the service's whole configuration: a variable or secret removed from it is removed from the service.
 
-### One-Time Setup
-
-The workflow can't grant itself access, so these were done once, by hand. Production doesn't deploy, or can't be opened, without any one of them. seating and oh have the same setup under their own names. Redo a step only for a new project, account, secret or service.
-
-1. **GitHub sends the repository's immutable subject.** Google Cloud only lets the deployer be used by `repo:berkeley-cdss@54645544/sections@1348774563:environment:production`, which names the org and repository by ID, so a repository later created under the same name can't use it. GitHub sends that form only once this repository setting is on; otherwise it sends `repo:berkeley-cdss/sections:...`, and the first `gcloud` command fails with `iam.serviceAccounts.getAccessToken` denied.
-
-   ```
-   gh api -X PUT repos/berkeley-cdss/sections/actions/oidc/customization/sub -F use_default=true -F use_immutable_subject=true
-   ```
-2. **Only the `production` environment can sign in as the deployer.**
-
-   ```
-   gcloud iam service-accounts add-iam-policy-binding sections-gh-actions-deployer@production-cdss-web-apps.iam.gserviceaccount.com --project=production-cdss-web-apps --role=roles/iam.workloadIdentityUser --member=principal://iam.googleapis.com/projects/272077945922/locations/global/workloadIdentityPools/github/subject/repo:berkeley-cdss@54645544/sections@1348774563:environment:production
-   ```
-3. **The deployer can deploy the service as `sections-app`, on the subnet.** The last command lets it put the service on `cloud-run-us-west1` (see [Outbound Network](#outbound-network)); without it, a deploy with `--subnet` is denied.
-
-   ```
-   gcloud projects add-iam-policy-binding production-cdss-web-apps --member=serviceAccount:sections-gh-actions-deployer@production-cdss-web-apps.iam.gserviceaccount.com --role=roles/run.developer --condition=None
-   gcloud iam service-accounts add-iam-policy-binding sections-app@production-cdss-web-apps.iam.gserviceaccount.com --project=production-cdss-web-apps --member=serviceAccount:sections-gh-actions-deployer@production-cdss-web-apps.iam.gserviceaccount.com --role=roles/iam.serviceAccountUser
-   gcloud compute networks subnets add-iam-policy-binding cloud-run-us-west1 --region=us-west1 --project=production-cdss-web-apps --member=serviceAccount:sections-gh-actions-deployer@production-cdss-web-apps.iam.gserviceaccount.com --role=roles/compute.networkUser
-   ```
-4. **`sections-app` can reach the database and read its secrets.** Without a secret, the deploy fails with "Permission denied on secret". Grant each new secret the workflow adds to `secrets` the same way.
-
-   ```
-   for role in roles/cloudsql.client roles/cloudsql.instanceUser; do
-     gcloud projects add-iam-policy-binding production-cdss-web-apps --member=serviceAccount:sections-app@production-cdss-web-apps.iam.gserviceaccount.com --role=$role --condition=None
-   done
-   for secret in sections-canvas-client-id sections-canvas-client-secret sections-secret-key sections-c1c-api-username sections-c1c-api-password; do
-     gcloud secrets add-iam-policy-binding $secret --project=production-cdss-web-apps --member=serviceAccount:sections-app@production-cdss-web-apps.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor
-   done
-   ```
-5. **Anyone can open the service.** The first deploy creates the `sections` service private, so every visitor gets 403 until this is run, after that deploy:
-
-   ```
-   gcloud run services add-iam-policy-binding sections --region=us-west1 --project=production-cdss-web-apps --member=allUsers --role=roles/run.invoker
-   ```
+For setting up production, staging's settings, and running the site (logs, backups and secrets), see [Operations](operations.md).
 
 ### Production Scaling
 
