@@ -2,7 +2,7 @@
 
 ## Local Development Set Up
 
-Requires Python 3.14 and Node 24 (`mise install` picks both up from `mise.toml`), and Chrome for the browser tests. The frontend is React 19 and TypeScript, built with Vite.
+Requires Python 3.14 and Node 24 (`mise install` picks both up from `mise.toml`), Yarn 1, which doesn't come with Node (`npm install --global yarn`), and Chrome for the browser tests. The frontend is React 19 and TypeScript, built with Vite.
 
 The commands below are for macOS and Linux. On Windows, use [WSL](https://learn.microsoft.com/en-us/windows/wsl/install) and run them in its Linux shell.
 
