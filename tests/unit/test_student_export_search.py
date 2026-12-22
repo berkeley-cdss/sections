@@ -84,7 +84,7 @@ class RosterExportFormulaTests(CourseTestCase):
         custom = self.api("export_rosters").get_json()["data"]["custom"]
         self.assertEqual(custom["fileName"], "cs61a-rosters.csv")
         rosters = custom["rosters"]
-        self.assertEqual(list(csv.reader(StringIO(rosters)))[1][2], "'@SUM(A1)")
+        self.assertEqual(list(csv.reader(StringIO(rosters)))[1][3], "'@SUM(A1)")
 
 
 class ExportFileNameTests(CourseTestCase):

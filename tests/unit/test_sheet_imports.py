@@ -1,6 +1,8 @@
 """Importing sections and enrollment from a spreadsheet, and importing sections again."""
 
+import csv
 import re
+from io import StringIO
 from unittest.mock import patch
 
 from sqlalchemy import event
@@ -152,10 +154,10 @@ class EnrollmentImportTests(CourseTestCase):
         db.session.commit()
         self.second_id = second.id
 
-    def import_rows(self, *rows):
+    def import_rows(self, *rows, header=ENROLLMENT_HEADER):
         with self.app.test_request_context():
             g.offering = Offering.query.filter_by(canvas_id=CS61A).one()
-            import_enrollment(iter([ENROLLMENT_HEADER, *rows]))
+            import_enrollment(iter([header, *rows]))
         db.session.remove()
 
     def selects_for(self, students):
@@ -186,6 +188,87 @@ class EnrollmentImportTests(CourseTestCase):
         self.assertEqual(student.email, "new@test")
         self.assertEqual([s.id for s in student.sections], [self.second_id])
         self.assertIn("cs61a", student.student_offerings)
+
+    def test_an_export_can_be_imported_again(self):
+        self.make_staff_admin()
+        known = db.session.get(User, self.known_id)
+        with_ta = db.session.get(Section, self.section_id)
+        # No TA, a location that's exported with an apostrophe before it, and a start with seconds.
+        no_ta = Section(course="cs61a", name="Discussion", location="-1 Evans", description="", capacity=30,
+                        can_self_enroll=True, start_time=parse_time_string("Th", "2:15:30 PM"),
+                        end_time=parse_time_string("Th", "3:00 PM"))
+        no_location = Section(course="cs61a", name="Tutoring", location=None, description="", capacity=5,
+                              can_self_enroll=True, start_time=parse_time_string("F", "12:00 PM"),
+                              end_time=parse_time_string("F", "1:00 PM"))
+        no_location.staff = with_ta.staff
+        known.sections.extend([with_ta, no_ta, no_location])
+        db.session.add_all([no_ta, no_location])
+        db.session.commit()
+        expected = {with_ta.id, no_ta.id, no_location.id}
+
+        exported = self.api("export_rosters").get_json()["data"]["custom"]["rosters"]
+        header, *rows = csv.reader(StringIO(exported))
+        self.assertEqual(header, [*ENROLLMENT_HEADER, "Section ID"])
+        self.assertEqual(len(rows), 3)
+        db.session.get(User, self.known_id).sections = []
+        db.session.commit()
+
+        self.import_rows(*rows, header=header)
+        self.assertEqual({s.id for s in db.session.get(User, self.known_id).sections}, expected)
+
+    def reimport_export(self):
+        """Export CS 61A's assignments, take "known" out of their sections, and import the file."""
+        exported = self.api("export_rosters").get_json()["data"]["custom"]["rosters"]
+        header, *rows = csv.reader(StringIO(exported))
+        db.session.get(User, self.known_id).sections = []
+        db.session.commit()
+        self.import_rows(*rows, header=header)
+        return [s.id for s in db.session.get(User, self.known_id).sections]
+
+    def test_an_export_can_be_imported_after_a_ta_leaves(self):
+        self.make_staff_admin()
+        # Once a TA, and no longer in the course on bCourses.
+        gone = User(email="gone@test", name="Gone", canvas_id="77", canvas_courses={})
+        section = db.session.get(Section, self.second_id)
+        section.staff = gone
+        section.students.append(db.session.get(User, self.known_id))
+        db.session.add(gone)
+        db.session.commit()
+        self.assertEqual(self.reimport_export(), [self.second_id])
+        self.assertEqual(User.query.filter_by(email="gone@test").one().staff_offerings, set())
+
+    def test_an_export_can_be_imported_with_logins_for_emails(self):
+        # As complete_login saves people whose email bCourses doesn't share.
+        self.make_staff_admin()
+        known = db.session.get(User, self.known_id)
+        known.email = "1234567"
+        section = db.session.get(Section, self.section_id)
+        section.staff.email = "7654321"
+        section.students.append(known)
+        db.session.commit()
+        self.assertEqual(self.reimport_export(), [self.section_id])
+
+    def test_the_section_id_tells_apart_sections_that_are_otherwise_the_same(self):
+        self.make_staff_admin()
+        first, second = (db.session.get(Section, i) for i in (self.section_id, self.second_id))
+        first.staff = second.staff = None
+        first.location = second.location = "Zoom"
+        second.students.append(db.session.get(User, self.known_id))
+        db.session.commit()
+        self.assertEqual(self.reimport_export(), [self.second_id])
+
+        header = [*ENROLLMENT_HEADER, "Section ID"]
+        for section_id in ("", "999999"):  # none, and one that's been deleted
+            with self.subTest(section_id=section_id), \
+                    self.assertRaisesRegex(Failure, "^Row 2: 2 sections match no TA"):
+                self.import_rows(["known@test", "Known", "", "Zoom", "M", "10:00a", "Lab", section_id], header=header)
+            db.session.remove()
+
+    def test_editing_an_exported_row_moves_the_student(self):
+        # The Section ID still names the section they were in, but the location is another's.
+        self.import_rows(["known@test", "Known", "staff@test", "Room 2", "M", "10:00a", "Lab", str(self.section_id)],
+                         header=[*ENROLLMENT_HEADER, "Section ID"])
+        self.assertEqual([s.id for s in db.session.get(User, self.known_id).sections], [self.second_id])
 
     def test_a_row_must_match_exactly_one_section(self):
         # A copy of the second lab: same staff, type, time and place.
@@ -407,12 +490,14 @@ class SheetImportStaffTests(CourseTestCase):
         self.assertEqual(self.import_cs61a_sections(self.lab_row("  brand-new@test ")), (1, 0))
         self.assertIn("cs61a", User.query.filter_by(email="brand-new@test").one().staff_offerings)
 
-    def test_enrollment_emails_cant_be_blank(self):
+    def test_enrollment_emails_are_checked(self):
         section = db.session.get(Section, self.section_id)
         section.start_time = parse_time_string("M", "10:00a")
         db.session.commit()
         for student, staff, message in (("", "staff@test", "Student Email is blank."),
-                                        ("new-student@test", " ", "Staff Email is blank."),
+                                        # Blank is a section with no TA, and this one has a TA.
+                                        ("new-student@test", " ", "No section matches no TA | Room |"),
+                                        ("new-student@test", "Staff", "Staff Email 'Staff' isn't an email address."),
                                         ("New Student", "staff@test",
                                          "Student Email 'New Student' isn't an email address.")):
             with self.subTest(student=student, staff=staff), \

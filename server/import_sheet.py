@@ -13,7 +13,7 @@ from sqlalchemy.orm import lazyload
 from server.course_staff import StaffCheck
 from server.offering import get_course
 from server.google_sheets import read_spreadsheet
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import dataclass, field, fields
 from server.models import Failure, RejoinBlock, Section, User, check_fits, db, find_or_add_person, user_section, with_email
 
 # Sample Spreadsheet Link: https://docs.google.com/spreadsheets/d/1WL7gXiBxPe6aUFBKfEOVS6iY27ITy9mARupLoJX-ouE/edit?usp=sharing
@@ -77,9 +77,13 @@ def row_email(row: list, index: int, label: str, row_number: int) -> str:
     email = row[index].strip()
     if not email:
         raise Failure(f"Row {row_number}: {label} is blank.")
+    check_is_email(email, label, row_number)
+    return email
+
+
+def check_is_email(email: str, label: str, row_number: int):
     if "@" not in email:
         raise Failure(f"Row {row_number}: {label} '{email}' isn't an email address.")
-    return email
 
 
 def section_staff(email: str, name: str, row_number: int, staff_check: StaffCheck) -> User:
@@ -107,8 +111,8 @@ def parse_section_times(day, start, end):
     return start_time, end_time
 
 
-def header_field(col_name: str):
-    return field(default=None, metadata=dict(col_name=col_name))
+def header_field(col_name: str, optional: bool = False):
+    return field(default=None, metadata=dict(col_name=col_name, optional=optional))
 
 
 def try_assign(model, name, index):
@@ -143,6 +147,7 @@ class EnrollmentHeader:
     day_index: int = header_field("Day")
     start_index: int = header_field("Start")
     type_index: int = header_field("Type")
+    section_id_index: int | None = header_field("Section ID", optional=True)
 
 
 def process_header(model, header: List):
@@ -151,9 +156,9 @@ def process_header(model, header: List):
         if not success:
             raise Failure(f"Unable to process column header '{entry}'")
 
-    for attr, value in asdict(model).items():
-        if value is None:
-            raise Failure(f"Unable to find column corresponding to attribute '{attr}'")
+    for f in fields(model):
+        if getattr(model, f.name) is None and not f.metadata["optional"]:
+            raise Failure(f"Unable to find column corresponding to attribute '{f.name}'")
 
     return model
 
@@ -313,14 +318,16 @@ def import_sections_from_url(url: str):
 def import_enrollment(data: Iterator):
     """Put each student on the sheet in their row's section, out of any other
     section of its type here, adding them to the offering (and to Sections) if
-    they're new. Fails, naming the row, if a row's staff member isn't on staff
-    here or no section here matches it.
+    they're new. A blank Staff Email names a section with no TA. Fails, naming
+    the row, if no section here matches a row, or more than one does and its
+    Section ID doesn't say which. A section's own TA matches it even if they've
+    since left the course's staff, so that an export can be imported again.
 
     Everyone and every section the sheet names is read up front, in two
     queries, rather than a few queries per row."""
     course = get_course()
     rows = enrollment_rows(data)
-    people = people_by_email({email for row in rows for email in (row.student_email, row.staff_email)})
+    people = people_by_email({email for row in rows for email in (row.student_email, row.staff_email) if email})
     sections = sections_by_key(course)
     staff_check = StaffCheck()
     # Each section type's students, whose blocks on joining it end (as with
@@ -329,19 +336,29 @@ def import_enrollment(data: Iterator):
     moves = []
     for row in rows:
         student = people.get(row.student_email.lower())
+        if student is None or not student.is_member_of(course):
+            # Someone whose email bCourses didn't share is saved with their
+            # login instead (complete_login), so only check new people's.
+            check_is_email(row.student_email, "Student Email", row.number)
         if student is None:
             # New to Sections (find_or_add_person, without looking them up again).
             student = people[row.student_email.lower()] = new_student(row)
         if not student.is_member_of(course):
             student.set_role(course, is_staff=False)
-        staff = people.get(row.staff_email.lower())
-        if staff is None or not staff.is_member_of(course):
-            raise Failure(f"Row {row.number}: {row.staff_email} isn't on staff in this course.")
-        try:
-            staff_check.check(staff, row.staff_email)
-        except Failure as failure:
-            raise Failure(f"Row {row.number}: {failure}")
-        section = row_section(row, staff, sections)
+        staff = people.get(row.staff_email.lower()) if row.staff_email else None
+        matches = []
+        if staff is not None or not row.staff_email:
+            matches = matching_sections(row, staff, sections)
+        if row.staff_email and not matches:
+            # Say so if the staff member is the problem, rather than the section.
+            check_is_email(row.staff_email, "Staff Email", row.number)
+            if staff is None or not staff.is_member_of(course):
+                raise Failure(f"Row {row.number}: {row.staff_email} isn't on staff in this course.")
+            try:
+                staff_check.check(staff, row.staff_email)
+            except Failure as failure:
+                raise Failure(f"Row {row.number}: {failure}")
+        section = row_section(row, matches)
         moves.append((student, section))
         placed.setdefault(section.name, []).append(student)
     # The writes above (new students, roles) don't change a unique column, so
@@ -367,26 +384,37 @@ class EnrollmentRow:
     number: int
     student_email: str
     student_name: str
-    staff_email: str
+    staff_email: str  # "" for a section with no TA
     location: str
     start_time: int
     section_type: str
+    section_id: str  # "" if the sheet doesn't say
+
+
+def undo_csv_safe(cell: str) -> str:
+    """The cell without the apostrophe that csv_safe (server/state.py) puts before
+    text a spreadsheet would run as a formula, such as the location "-1 Evans"."""
+    return cell[1:] if re.match(r"'[=+\-@\t\r]", cell) else cell
 
 
 def enrollment_rows(data: Iterator) -> List[EnrollmentRow]:
     """The Enrollment sheet's rows, checked: fails, naming the row, on a blank
-    or malformed email or a time that can't be read."""
+    student email or a time that can't be read."""
     header = process_header(EnrollmentHeader(), next(data))
     rows = []
     for number, row in enumerate(data, start=2):
-        student_email = row_email(row, header.student_email_index, "Student Email", number)
-        staff_email = row_email(row, header.staff_email_index, "Staff Email", number)
+        row = [undo_csv_safe(cell) for cell in row]
+        student_email = row[header.student_email_index].strip()
+        if not student_email:
+            raise Failure(f"Row {number}: Student Email is blank.")
+        staff_email = row[header.staff_email_index].strip()
+        section_id = row[header.section_id_index].strip() if header.section_id_index is not None else ""
         try:
             start_time = parse_time_string(row[header.day_index], row[header.start_index], "Start time")
         except Failure as failure:
             raise Failure(f"Row {number}: {failure}")
         rows.append(EnrollmentRow(number, student_email, row[header.student_name_index], staff_email,
-                                  row[header.location_index], start_time, row[header.type_index]))
+                                  row[header.location_index], start_time, row[header.type_index], section_id))
     return rows
 
 
@@ -424,12 +452,21 @@ def new_student(row: EnrollmentRow) -> User:
     return student
 
 
-def row_section(row: EnrollmentRow, staff: User, sections: dict) -> Section:
+def matching_sections(row: EnrollmentRow, staff: User | None, sections: dict) -> List[Section]:
+    """The sections with ``row``'s TA (or none), type, start time and location.
+    Its Section ID only picks between several: if someone edits a row's other
+    columns to move a student, or the sections were made again, those count."""
+    matches = sections.get((staff.id if staff else None, row.section_type, row.start_time, row.location), [])
+    if len(matches) > 1:
+        return [section for section in matches if str(section.id) == row.section_id] or matches
+    return matches
+
+
+def row_section(row: EnrollmentRow, matches: List[Section]) -> Section:
     """The one section that ``row`` names, or a Failure naming the row."""
-    matches = sections.get((staff.id, row.section_type, row.start_time, row.location), [])
     if len(matches) != 1:
         problem = "No section matches" if not matches else f"{len(matches)} sections match"
-        raise Failure(f"Row {row.number}: {problem} {row.staff_email} | {row.location} | "
+        raise Failure(f"Row {row.number}: {problem} {row.staff_email or 'no TA'} | {row.location} | "
                       f"{row_start(row.start_time)} | {row.section_type}, so {row.student_email} can't be put in it.")
     return matches[0]
 

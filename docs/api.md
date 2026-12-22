@@ -43,7 +43,7 @@ Each returns the file's contents as text in `custom`, next to its `fileName`. Th
 
 | Function | Arguments | Who | Returns |
 | --- | --- | --- | --- |
-| `export_rosters` | | admin | `custom.rosters`: a CSV with a row for each student in each section, which "Import Section Assignments" can read |
+| `export_rosters` | | admin | `custom.rosters`: a CSV with a row for each student in each section, which "Import Section Assignments" can read from a Google Sheet. Its columns are `Student Email`, `Student Name`, `Staff Email` (blank if the section has no TA), `Location`, `Day`, `Start`, `Type` and `Section ID` |
 | `export_attendance` | | admin | `custom.attendances`: JSON with every attendance record, by section type and then student, including students no longer in the course |
 | `export_students` | | admin | `custom.students`: a CSV with a row for each student and their section of each type |
 
@@ -102,7 +102,7 @@ Each returns the course.
 | Function | Arguments | Who | Does |
 | --- | --- | --- | --- |
 | `import_sections_from_sheet` | `url` | admin | Imports sections from a Google Sheet, as "Import Sections" does |
-| `import_enrollment_from_sheet` | `url` | admin | Puts students in sections from a Google Sheet, as "Import Section Assignments" does |
+| `import_enrollment_from_sheet` | `url` | admin | Puts students in sections from a Google Sheet, as "Import Section Assignments" does. The sheet's tab has to be named "Enrollment", with the columns `export_rosters` writes. `Section ID` is optional, and only picks between sections with the same TA (or none), type, start time and location. The sections have to exist already |
 | `update_config` | the settings to change | admin | Changes the course's settings (see [Settings](#settings)) |
 | `reset_sections` | | admin | **Deletes every section in the course, with all of its sessions and attendance.** It doesn't ask first, and can't be undone |
 
