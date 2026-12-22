@@ -69,6 +69,10 @@ export type SectionDetails = Section & {
 };
 
 export type CourseConfig = {
+  // Whether the course uses the type of section, so the nav bar links to it.
+  showLab: boolean;
+  showDiscussion: boolean;
+  showTutoring: boolean;
   canStudentsJoinLab: boolean;
   canStudentsChangeLab: boolean;
   canTutorsChangeLab: boolean;
@@ -81,6 +85,12 @@ export type CourseConfig = {
   canStudentsChangeTutoring: boolean;
   canTutorsChangeTutoring: boolean;
   canTutorsReassignTutoring: boolean;
+  // Whether students staff remove from a section of the type can't join one
+  // on their own for rejoinBlockHours.
+  blockRejoinLab: boolean;
+  blockRejoinDiscussion: boolean;
+  blockRejoinTutoring: boolean;
+  rejoinBlockHours: number;
   message: string;
   // The course staff page linked in the nav bar, or null for no link.
   staffUrl: string | null;
@@ -92,12 +102,15 @@ export type State = {
   sections: Array<Section>;
   taughtSections: Array<Section>;
   currentUser: PersonDetails | null;
-  // Signed out, the server sends only config.message.
+  // Signed out, the server sends only config.message and the show settings.
   config: CourseConfig;
   // Google account to share import spreadsheets with, if configured.
   serviceAccountEmail: string | null;
   // When the course's term started, in Unix seconds, if known.
   termStart: number | null;
+  // For a student, each section type (e.g. "Lab") staff removed them from
+  // and they can't join on their own yet, with when they may, in Unix seconds.
+  rejoinBlockedUntil: Record<string, number>;
 };
 
 export const TZ = "America/Los_Angeles";
@@ -123,6 +136,18 @@ export function sectionTitle(section: Section | null | undefined): React.ReactEl
 // Matches check_can_edit on the server: a section's TA and the course's admins.
 export function canEditSection(currentUser: PersonDetails | null | undefined, section: Section): boolean {
   return currentUser?.isAdmin === true || (currentUser != null && section.staff?.id === currentUser.id);
+}
+
+// When the student may join sections of this type on their own again, in
+// Unix seconds, or null if they may now.
+export function rejoinBlockedUntil(state: State, sectionName: string): number | null {
+  const until = state.rejoinBlockedUntil?.[sectionName];
+  return until != null && until * 1000 > Date.now() ? until : null;
+}
+
+// e.g. "Fri, Dec 18 at 3:05 PM", in Berkeley, as the server's messages say it.
+export function berkeleyTime(seconds: number): string {
+  return moment.unix(seconds).tz(TZ).format("ddd, MMM D [at] h:mm A");
 }
 
 export function getEnrollmentCount(section: Section): number {

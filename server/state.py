@@ -29,7 +29,8 @@ from server.api_keys import (
 from server.login import sync_offering_role
 from server.course_staff import StaffCheck, can_teach_here
 from server.offering import OFFERING_URL_PREFIX, get_canvas_course_id, get_course, get_course_name, load_offering
-from server.import_sheet import check_capacity, enrolled_count, import_sections_from_url, import_enrollment_from_url, parse_capacity
+from server.import_sheet import (check_capacity, enrolled_count, import_sections_from_url, import_enrollment_from_url,
+                                 lock_sections, parse_capacity)
 
 from server.models import (
     ApiKey,
@@ -37,6 +38,7 @@ from server.models import (
     AttendanceStatus,
     CourseConfig,
     Failure,
+    RejoinBlock,
     Section,
     Session,
     User,
@@ -118,8 +120,43 @@ def get_config() -> CourseConfig:
 
 
 # The CourseConfig columns update_config may change: not its id or course.
-CONFIG_SETTINGS = {column.name for column in CourseConfig.__table__.columns
-                   if column.name.startswith("can_")} | {"message", "staff_url"}
+CONFIG_TOGGLES = {column.name for column in CourseConfig.__table__.columns
+                  if column.name.startswith(("show_", "can_", "block_rejoin_"))}
+CONFIG_SETTINGS = CONFIG_TOGGLES | {"message", "staff_url", "rejoin_block_hours"}
+
+# Each section type's on/off setting, and the settings that let students and
+# tutors change who is in its sections. Turning the type off turns those off.
+SECTION_TYPE_PERMISSIONS = {
+    f"show_{kind}": [f"can_students_join_{kind}", f"can_students_change_{kind}",
+                     f"can_tutors_change_{kind}", f"can_tutors_reassign_{kind}"]
+    for kind in ("lab", "disc", "tutoring")
+}
+SECTION_TYPE_NAMES = {"show_lab": "Lab", "show_disc": "Discussion", "show_tutoring": "Tutoring"}
+
+
+class ConfirmUnavailable(Failure):
+    """update_config would let people change sections of a type that's off, and
+    the request didn't say that's intended. Its code has the Admin page ask."""
+    code = "confirm_unavailable"
+
+
+def failure_response(failure: Failure):
+    body = {"success": False, "message": str(failure)}
+    if isinstance(failure, ConfirmUnavailable):
+        body["code"] = failure.code
+    return jsonify(body)
+
+
+# Each section type's setting to keep students staff remove from joining that
+# type again on their own.
+REJOIN_BLOCK_SETTINGS = {
+    "Lab": "block_rejoin_lab",
+    "Discussion": "block_rejoin_disc",
+    "Tutoring": "block_rejoin_tutoring",
+}
+# The longest an admin may keep removed students out, in hours: a 16-week
+# semester. MAX_REJOIN_BLOCK_HOURS in src/AdminPage.tsx too.
+MAX_REJOIN_BLOCK_HOURS = 16 * 7 * 24
 
 
 def clean_url(label: str, value, column) -> str | None:
@@ -214,9 +251,32 @@ def find_on_roster(roster: list[dict], email: str) -> dict | None:
 NAMES_SHOWN = 10
 
 
+# The namespace of join_section's advisory locks, one per student (the first of
+# pg_advisory_xact_lock's two keys, which don't overlap the migrations' one key).
+JOIN_LOCK_NAMESPACE = 72450
+
+
+def lock_joins_by(student: User):
+    """Make ``student``'s joins take turns: until the commit, any other join by
+    them waits here. Then read their sections again, with any join that was
+    committed while this one waited.
+
+    An advisory lock, not a lock on their users row, so nothing else waits for
+    it, and it can't deadlock with requests that add them to sections or update
+    their row (Add Students, imports, a bCourses sync, signing in). Only on
+    Postgres: SQLite lets one transaction write at a time anyway."""
+    if db.session.get_bind().dialect.name == "postgresql":
+        db.session.execute(db.text("SELECT pg_advisory_xact_lock(:namespace, :student_id)"),
+                           {"namespace": JOIN_LOCK_NAMESPACE, "student_id": student.id})
+    # Sections are loaded with the user (lazy="joined"), maybe before the lock.
+    db.session.expire(student, ["sections"])
+
+
 def add_student_helper(student: User, target_section: Section):
     # Only the target's offering matters; the person may be in other offerings too.
     sections = student.sections_in(target_section.course)
+    if target_section in sections:
+        return  # already in it; leaving and rejoining it would add their row twice
     if len(set([s.name for s in sections])) != len(sections):
         raise Failure("Student has multiple sections of the same type")
 
@@ -240,6 +300,56 @@ STUDENT_SEARCH_LIMIT = 25
 # The Admin page describes the same rule.
 TUTORING_ABSENCES_TO_DROP = 1
 TUTORING_EXCUSED_TO_DROP = 3
+
+
+def block_rejoining(student: User, section_types) -> None:
+    """Staff just removed ``student`` from sections of these types: keep them
+    from joining sections of each type the course's settings say to on their
+    own, for the course's rejoin_block_hours from now. Also forgets every
+    block that has ended."""
+    config = CourseConfig.query.filter_by(course=get_course()).one_or_none()
+    if config is None:
+        return
+    now = int(time.time())
+    RejoinBlock.query.filter(RejoinBlock.until <= now).delete(synchronize_session=False)
+    until = now + config.rejoin_block_hours * 3600
+    for section_type in sorted(set(section_types)):
+        setting = REJOIN_BLOCK_SETTINGS.get(section_type)
+        if setting is not None and getattr(config, setting):
+            db.session.add(RejoinBlock(course=get_course(), user_id=student.id,
+                                       section_type=section_type, until=until))
+
+
+def rejoin_blocked_until(student: User, section_type: str, config: CourseConfig) -> int | None:
+    """When ``student`` may join sections of this type on their own again, in
+    Unix seconds, or None if they may now."""
+    setting = REJOIN_BLOCK_SETTINGS.get(section_type)
+    if setting is None or not getattr(config, setting):
+        return None
+    return db.session.query(func.max(RejoinBlock.until)).filter(
+        RejoinBlock.course == get_course(),
+        RejoinBlock.user_id == student.id,
+        RejoinBlock.section_type == section_type,
+        RejoinBlock.until > int(time.time()),
+    ).scalar()
+
+
+def rejoin_blocks(student: User, config: CourseConfig) -> dict[str, int]:
+    """Each section type ``student`` can't join on their own now, with when
+    they may again (rejoin_blocked_until for every type at once)."""
+    rows = db.session.query(RejoinBlock.section_type, func.max(RejoinBlock.until)).filter(
+        RejoinBlock.course == get_course(),
+        RejoinBlock.user_id == student.id,
+        RejoinBlock.until > int(time.time()),
+    ).group_by(RejoinBlock.section_type).all()
+    return {section_type: until for section_type, until in rows
+            if section_type in REJOIN_BLOCK_SETTINGS and getattr(config, REJOIN_BLOCK_SETTINGS[section_type])}
+
+
+def berkeley_time(seconds: int) -> str:
+    """e.g. "Fri, Dec 18 at 3:05 PM", in Berkeley."""
+    dt = datetime.fromtimestamp(seconds, tz=ZoneInfo("America/Los_Angeles"))
+    return f"{dt:%a, %b} {dt.day} at {dt.hour % 12 or 12}:{dt:%M} {'AM' if dt.hour < 12 else 'PM'}"
 
 
 def section_day_and_start(section: Section) -> tuple[str, str]:
@@ -360,10 +470,10 @@ def create_state_client(app: flask.Flask):
             try:
                 result = call_checked(handler, args)
                 if isinstance(result, Failure):
-                    return jsonify({"success": False, "message": str(result)})
+                    return failure_response(result)
                 return jsonify({"success": True, "data": result})
             except Failure as failure:
-                return jsonify({"success": False, "message": str(failure)})
+                return failure_response(failure)
 
         bp.add_url_rule(
             f"/api/{handler.__name__}", handler.__name__, wrapped, methods=["POST"]
@@ -394,7 +504,7 @@ def create_state_client(app: flask.Flask):
             try:
                 return jsonify({"success": True, "data": handler(**args)})
             except Failure as failure:
-                return jsonify({"success": False, "message": str(failure)})
+                return failure_response(failure)
 
         bp.add_url_rule(
             f"/api/sudo/{handler.__name__}",
@@ -437,9 +547,16 @@ def create_state_client(app: flask.Flask):
             "currentUser": None,
             "course": get_course_name(),
             "termStart": term_start(g.offering.start_at),
-            # Signed out, only what the sign-in page shows.
-            "config": {"message": config.message if config else ""},
+            # Signed out, only what the sign-in page and its nav bar show.
+            "config": {
+                "message": config.message if config else "",
+                "showLab": config.show_lab if config else True,
+                "showDiscussion": config.show_disc if config else True,
+                "showTutoring": config.show_tutoring if config else True,
+            },
             "serviceAccountEmail": None,
+            # Section type: when the student may join it on their own again.
+            "rejoinBlockedUntil": {},
             "custom": None,
         }
 
@@ -449,6 +566,8 @@ def create_state_client(app: flask.Flask):
                 db.session.add(config)
                 db.session.commit()
             out["config"] = config.json
+            if not current_user.is_staff:
+                out["rejoinBlockedUntil"] = rejoin_blocks(current_user, config)
             out["serviceAccountEmail"] = current_app.config.get("GOOGLE_SERVICE_ACCOUNT_EMAIL")
 
             course = get_course()
@@ -555,6 +674,13 @@ def create_state_client(app: flask.Flask):
         ).first():
             return refresh_state()
 
+        # One student's joins take turns: otherwise two for different sections of
+        # one type (two labs) could each find no section of that type to leave,
+        # and both get in. Taken before the section's lock, and nothing else takes
+        # it, so it can't deadlock.
+        student: User = current_user._get_current_object()
+        lock_joins_by(student)
+
         # Locks the section's row until the commit below, so students joining it
         # at the same moment take turns, and each counts the others who got in
         # first: otherwise two could both see the last seat free.
@@ -563,6 +689,11 @@ def create_state_client(app: flask.Flask):
         ).with_for_update(of=Section).populate_existing().one()
         # populate_existing: if the section was already loaded, its capacity is
         # re-read as of the lock, e.g. after an admin lowered it meanwhile.
+
+        # Checked again: staff may have added them to it while this waited for
+        # the section's lock. Leaving and rejoining it would add their row twice.
+        if target_section in student.sections:
+            return refresh_state()
 
         config = get_config()
         # Each type's settings, and what to call one and several of its sections.
@@ -575,11 +706,18 @@ def create_state_client(app: flask.Flask):
         }
         can_join, can_change, one, several = rules.get(target_section.name, (True, True, "section", "sections"))
         # Whether they'd be leaving a section of the same type for this one.
-        changing = any(section.name == target_section.name for section in current_user.sections_in(get_course()))
+        changing = any(section.name == target_section.name for section in student.sections_in(get_course()))
         if changing and not (can_join and can_change):
             raise Failure(f"Students can't change their enrolled {one}.")
         if not can_join:
             raise Failure(f"Students can't add themselves to {several}.")
+        # Staff may join a section, as when trying the app; only students are kept out.
+        blocked_until = None if student.is_staff else \
+            rejoin_blocked_until(student, target_section.name, config)
+        if blocked_until is not None:
+            raise Failure(f"Course staff removed you from a {one}, so you can't join {several} yourself "
+                          f"until {berkeley_time(blocked_until)}. Ask course staff if you need to join one "
+                          "before then.")
 
         # Counted after the lock is held, not from target_section.students, which
         # the query above read before it waited for the lock.
@@ -594,7 +732,7 @@ def create_state_client(app: flask.Flask):
             check_enrollment_code(target_section, enrollment_code)
         # remove them from *all* old_sections for now
 
-        add_student_helper(current_user, target_section)
+        add_student_helper(student, target_section)
         db.session.commit()
 
         return refresh_state()
@@ -766,15 +904,16 @@ def create_state_client(app: flask.Flask):
     @api
     @admin_required
     def update_section_staff(section_id: str, staff_id: str):
-        """Assign the section to the staff member with this id, or leave it
-        unassigned if the id is blank."""
+        """Assign the section to the staff member with this id, one of those
+        list_staff offers, or leave it unassigned if the id is blank."""
         section_id = int(section_id)
         section = Section.query.filter_by(id=section_id, course=get_course()).one()
         if staff_id:
             staff = db.session.get(User, int(staff_id))
             if staff is None:
                 raise Failure("That person isn't on staff in this course.")
-            StaffCheck().check(staff, staff.email)
+            # Not given their email: the id may be anyone's in Sections.
+            StaffCheck().check(staff)
             section.staff = staff
         else:
             section.staff = None
@@ -847,21 +986,53 @@ def create_state_client(app: flask.Flask):
 
     @api
     @admin_required
-    def update_config(**kwargs):
-        config = get_config()
+    def update_config(confirm_unavailable: bool = False, **kwargs):
+        # Locked until the commit below, so a section type can't be turned off
+        # between checking that it's on and saving.
+        config = CourseConfig.query.filter_by(course=get_course()).with_for_update().populate_existing().one()
+        if not isinstance(confirm_unavailable, bool):
+            raise Failure("confirm_unavailable must be true or false.")
         unknown = set(kwargs) - CONFIG_SETTINGS
         if unknown:
             raise Failure(f"Unknown setting: {', '.join(sorted(unknown))}")
         for key, value in kwargs.items():
-            if key.startswith("can_") and not isinstance(value, bool):
+            if key in CONFIG_TOGGLES and not isinstance(value, bool):
                 raise Failure(f"The setting {key} must be true or false.")
+        if "rejoin_block_hours" in kwargs:
+            hours = kwargs["rejoin_block_hours"]
+            if isinstance(hours, bool) or not isinstance(hours, int) or not 1 <= hours <= MAX_REJOIN_BLOCK_HOURS:
+                raise Failure(f"How long removed students wait must be a whole number of hours from 1 to "
+                              f"{MAX_REJOIN_BLOCK_HOURS}.")
         if "message" in kwargs and not isinstance(kwargs["message"], str):
             raise Failure("The welcome message must be text.")
         check_fits("The welcome message", kwargs.get("message"), CourseConfig.message)
         if "staff_url" in kwargs:
             kwargs["staff_url"] = clean_url("The staff page URL", kwargs["staff_url"], CourseConfig.staff_url)
+        # Turning a section type off also stops people changing its sections. An
+        # admin can still turn those settings on while it's off, if they confirm,
+        # and turning the type on again leaves them as they are.
+        for setting, permissions in SECTION_TYPE_PERMISSIONS.items():
+            was_on = getattr(config, setting)
+            if not kwargs.get(setting, was_on) and not confirm_unavailable:
+                # One that was confirmed before, and is still on, needn't be again.
+                turned_on = [permission for permission in permissions
+                             if kwargs.get(permission) and (was_on or not getattr(config, permission))]
+                if turned_on:
+                    raise ConfirmUnavailable(
+                        f"{SECTION_TYPE_NAMES[setting]} sections are turned off for this course. To turn on "
+                        f"{', '.join(turned_on)} anyway, send confirm_unavailable: true.")
+            # Not if it was off already (a stale page, a script): that would undo
+            # what an admin has confirmed since.
+            if was_on and kwargs.get(setting) is False:
+                for permission in permissions:
+                    kwargs.setdefault(permission, False)
         for key, value in kwargs.items():
             setattr(config, key, value)
+        # Turning a type's setting off lets the students waiting to join it in
+        # for good: their blocks don't come back if it's turned on again.
+        for section_type, setting in REJOIN_BLOCK_SETTINGS.items():
+            if kwargs.get(setting) is False:
+                RejoinBlock.query.filter_by(course=get_course(), section_type=section_type).delete()
         db.session.commit()
         return refresh_state()
 
@@ -877,6 +1048,7 @@ def create_state_client(app: flask.Flask):
         if section not in student.sections:
             raise Failure(f"{student.email} isn't in this section.")
         student.sections.remove(section)
+        block_rejoining(student, [section.name])
         db.session.commit()
         return fetch_section(section_id=section_id)
 
@@ -886,8 +1058,10 @@ def create_state_client(app: flask.Flask):
         for s in parse_emails(students):
             student = offering_member(email=s)
             if student:
+                removed = student.sections_in(get_course())
                 # Only this offering's sections; the person may be in others.
                 student.sections = [sec for sec in student.sections if sec.course != get_course()]
+                block_rejoining(student, [sec.name for sec in removed])
         db.session.commit()
         return refresh_state()
 
@@ -897,10 +1071,13 @@ def create_state_client(app: flask.Flask):
         for s in parse_emails(students):
             student = offering_member(email=s)
             if student:
-                student.sections = [
+                kept = [
                     sec for sec in student.sections
                     if not (sec.course == get_course() and sec.name == "Tutoring")
                 ]
+                if len(kept) < len(student.sections):
+                    block_rejoining(student, ["Tutoring"])
+                student.sections = kept
         db.session.commit()
         return refresh_state()
 
@@ -1088,7 +1265,7 @@ def create_state_client(app: flask.Flask):
         if no_email:
             message += (f" Didn't add {len(no_email)} whose email bCourses didn't share, usually because "
                         "they haven't accepted their bCourses invitation yet: " + ", ".join(no_email) + ".")
-        return {**refresh_state(), "custom": {"message": message}}
+        return {**refresh_state(), "custom": {"message": message, "changes": changes}}
 
     @api
     @admin_required
@@ -1165,6 +1342,17 @@ def create_state_client(app: flask.Flask):
         emails = [email for email in parse_emails(emails) if email]
         if not emails:
             raise Failure("Enter the email of at least one student to add.")
+        # Ask bCourses first, if anyone isn't in the course here, before the
+        # section is locked below.
+        if any(offering_member(email=email) is None for email in emails):
+            roster = bcourses_roster("look up students who aren't in Sections yet")
+        # Then lock it before writing to anyone's row: saving a bCourses email
+        # (a unique column) locks their row, which a student joining the section
+        # waits for, holding the section's lock, to add theirs.
+        lock_sections([section])
+        # What was read above, such as students' sections, as of the lock: a
+        # student may have just joined the section. Nothing is written yet.
+        db.session.expire_all()
         for email in emails:
             student = offering_member(email=email)
             if student is not None and student.is_staff:
@@ -1189,6 +1377,10 @@ def create_state_client(app: flask.Flask):
                 if not student.is_member_of(get_course()):
                     student.set_role(get_course(), is_staff=False)
             add_student_helper(student, section)
+            # Staff put them back, as after removing the wrong student: they
+            # may switch sections of this type on their own again.
+            RejoinBlock.query.filter_by(course=get_course(), user_id=student.id,
+                                        section_type=section.name).delete()
         db.session.commit()
         return fetch_section(section_id=section_id)
 
@@ -1476,6 +1668,7 @@ def create_state_client(app: flask.Flask):
             section.staff = None
         Attendance.query.filter_by(course=course).delete()
         Session.query.filter_by(course=course).delete()
+        RejoinBlock.query.filter_by(course=course).delete()
 
         # Remove the offering's sections and everyone's assignments to them, but
         # keep the people and their roles in the offering.

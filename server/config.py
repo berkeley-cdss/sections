@@ -27,7 +27,7 @@ def _database_config(is_dev: bool) -> dict:
     In order of precedence: Cloud SQL with IAM auth (CLOUD_SQL_INSTANCE, DB_USER,
     DB_NAME), then DATABASE_URL, then a local SQLite file in development.
     """
-    # A hard cap on each gunicorn worker's connections, which docs/developers.md's
+    # A hard cap on each gunicorn worker's connections, which docs/deploying.md's
     # "Production Scaling" budget counts on (SQLAlchemy's default allows 15): one
     # per thread (Dockerfile). A request uses one at a time: schema_check's closes
     # before the request's own session opens one. Replaced for SQLite below.

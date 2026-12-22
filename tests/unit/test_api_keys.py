@@ -61,6 +61,16 @@ class ApiKeyTests(CourseTestCase):
         response = self.sudo("refresh_state", key, email="outsider@test")
         self.assertEqual(response.status_code, 404)
 
+    def test_scripts_confirm_changes_to_a_section_type_thats_off(self):
+        key = self.create_key()
+        self.sudo("refresh_state", key)  # creates the settings
+        self.assertTrue(self.sudo("update_config", key, args={"show_lab": False}).get_json()["success"])
+        args = {"can_students_join_lab": True}
+        body = self.sudo("update_config", key, args=args).get_json()
+        self.assertEqual((body["success"], body["code"]), (False, "confirm_unavailable"))
+        body = self.sudo("update_config", key, args={**args, "confirm_unavailable": True}).get_json()
+        self.assertTrue(body["data"]["config"]["canStudentsJoinLab"])
+
     def test_a_key_works_only_in_its_own_course(self):
         key = self.create_key()
         response = self.sudo("refresh_state", key, canvas_course_id=DATA8)

@@ -65,17 +65,25 @@ class StaffCheck:
     def __init__(self):
         self._canvas_staff: dict[str, bool] | None = None
 
-    def check(self, user: User, email: str):
-        """Make ``user`` staff here, or raise a Failure saying why they can't be."""
+    def check(self, user: User, email: str | None = None):
+        """Make ``user`` staff here, or raise a Failure saying why they can't be.
+
+        Accepts the same people list_staff offers. Pass ``email`` only when the
+        caller gave it, as a sheet does: the Failure then names them. Otherwise,
+        as when ``user`` was looked up by id, it doesn't, so it can't show an
+        admin the email of someone outside the course."""
         if can_teach_here(user):
             add_staff_role(user)
             return
+        not_staff = Failure(f"{email or 'That person'} isn't on staff in this course.")
         if user.canvas_id is None:
+            if email is None:
+                raise not_staff
             raise Failure(f"{email} isn't on staff in this course. If they're on staff in bCourses now, "
                           "they need to sign in to Sections once first.")
         is_admin = self.canvas_staff().get(user.canvas_id)
         if is_admin is None:
-            raise Failure(f"{email} isn't on staff in this course.")
+            raise not_staff
         save_canvas_staff_role(user, is_admin)
 
     def canvas_staff(self) -> dict[str, bool]:

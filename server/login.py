@@ -54,13 +54,30 @@ def start_new_session():
 
 
 def complete_login(token: dict):
-    """Create or update the signed-in User from a Canvas OAuth token response."""
-    # First, so a sign-in that fails (say an email that belongs to another
-    # account) doesn't leave the browser signed in as whoever used it before.
-    # Any token from this browser's previous sign-in is revoked.
-    start_new_session()
-    canvas_user_id = str(token["user"]["id"])
+    """Create or update the signed-in User from a Canvas OAuth token response.
+
+    Revokes the response's access token unless it's kept for staff (see
+    _sign_in), including when signing in fails, so no token is left valid at
+    Canvas that nothing will use."""
     access_token = token["access_token"]
+    kept = False
+    try:
+        # First, so a sign-in that fails (say an email that belongs to another
+        # account) doesn't leave the browser signed in as whoever used it
+        # before. Any token from this browser's previous sign-in is revoked.
+        # Inside the try, so the new token is revoked if this fails too.
+        start_new_session()
+        kept = _sign_in(token, access_token)
+    finally:
+        if not kept:
+            # Best effort, so it can't turn a sign-in error into a different one.
+            canvas_service.revoke_token(access_token)
+
+
+def _sign_in(token: dict, access_token: str) -> bool:
+    """complete_login's work once the browser's session is new; whether it kept
+    ``access_token``."""
+    canvas_user_id = str(token["user"]["id"])
     profile = canvas_service.get_profile(canvas_user_id, access_token)
     email = profile.get("primary_email") or profile.get("login_id")
     name = profile.get("short_name") or profile.get("name") or email
@@ -105,6 +122,8 @@ def complete_login(token: dict):
     # need it to look up students; they sign in again when it expires.
     if user.is_global_admin or any(c["is_staff"] for c in courses.values()):
         store_token(user, access_token, token.get("expires_in", 3600))
+        return True
+    return False
 
 
 def finish_login(token: dict):

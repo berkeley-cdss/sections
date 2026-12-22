@@ -1,3 +1,5 @@
+# Patterns here only match at the top level unless they start with **/
+
 # VCS and CI
 .git
 .gitignore
@@ -12,16 +14,20 @@ server/static/
 # Local Python environments and caches
 venv/
 .venv
-__pycache__/
-*.py[cod]
+**/__pycache__/
+**/*.py[cod]
 
 # Secrets and local config - never bake these into an image
-.env*
-*credentials*.json
+**/.env*
+**/*credentials*.json
+# Written into the checkout by google-github-actions/auth during deploys
+**/gha-creds-*.json
 
-# Local databases and exports
-*.db
-*.sql
+# Local databases, copies of them, and exports
+**/*.db
+**/*.db.*
+**/*.sql
+**/*.log
 
 # Tests and dev-only files
 tests/

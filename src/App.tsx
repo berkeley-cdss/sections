@@ -17,12 +17,15 @@ import HistoryPage from "./HistoryPage";
 import MainPage from "./MainPage";
 
 import "bootstrap/dist/css/bootstrap.css";
-import MessageContext, { type Message, type MessageVariant } from "./MessageContext";
+import MessageContext, { addMessage, newMessage, type Message, type MessageVariant } from "./MessageContext";
 import Messages from "./Messages";
+import PageMessages from "./PageMessages";
 import type { ID, Section, State } from "./models";
 import nullThrows from "./nullThrows";
 import SectionPage from "./SectionPage";
+import ShowSyncContext from "./ShowSyncContext";
 import StateContext from "./StateContext";
+import SyncBcoursesModal from "./SyncBcoursesModal";
 import useAPI from "./useStateAPI";
 
 function UserHistoryRoute() {
@@ -39,27 +42,34 @@ export default function App(): React.ReactNode {
   const [messages, setMessages] = useState<Array<Message>>([]);
 
   const pushMessage = useCallback(
-    (text: string, variant: MessageVariant = "danger") =>
-      setMessages((currMessages) => currMessages.concat([{ text, variant }])),
+    (text: string, variant?: MessageVariant) =>
+      setMessages((currMessages) => addMessage(currMessages, newMessage(text, variant))),
     []
   );
 
-  // Provided above CourseApp so that its own API calls, including the first
-  // load, can show their errors.
+  const dismissMessage = useCallback(
+    (id: number) => setMessages((currMessages) => currMessages.filter((message) => message.id !== id)),
+    []
+  );
+  const clearMessages = useCallback(() => setMessages([]), []);
+
   return (
     <MessageContext.Provider value={{ pushMessage }}>
-      <CourseApp messages={messages} setMessages={setMessages} />
+      {/* Below the provider so that its own API calls, including the first load, can show their errors. */}
+      <CourseApp messages={messages} dismissMessage={dismissMessage} clearMessages={clearMessages} />
     </MessageContext.Provider>
   );
 }
 
 type CourseAppProps = {
   messages: Array<Message>;
-  setMessages: (messages: Array<Message>) => void;
+  dismissMessage: (id: number) => void;
+  clearMessages: () => void;
 };
 
-function CourseApp({ messages, setMessages }: CourseAppProps): React.ReactNode {
+function CourseApp({ messages, dismissMessage, clearMessages }: CourseAppProps): React.ReactNode {
   const [state, setState] = useState<State | null>(null);
+  const [showSync, setShowSync] = useState(false);
 
   const updateState = (newState: State) => {
     // preserve ordering of sections, if possible
@@ -145,15 +155,21 @@ function CourseApp({ messages, setMessages }: CourseAppProps): React.ReactNode {
                   Staff
                 </Nav.Link>
               )}
-              <Link to="/lab" className="nav-link active">
-                Lab
-              </Link>
-              <Link to="/disc" className="nav-link active">
-                Discussion
-              </Link>
-              <Link to="/tutoring" className="nav-link active">
-                Tutoring
-              </Link>
+              {state.config.showLab && (
+                <Link to="/lab" className="nav-link active">
+                  Lab
+                </Link>
+              )}
+              {state.config.showDiscussion && (
+                <Link to="/disc" className="nav-link active">
+                  Discussion
+                </Link>
+              )}
+              {state.config.showTutoring && (
+                <Link to="/tutoring" className="nav-link active">
+                  Tutoring
+                </Link>
+              )}
               {state.currentUser?.isAdmin === true && (
                 <Link to="/admin" className="nav-link active">
                   Admin
@@ -180,7 +196,9 @@ function CourseApp({ messages, setMessages }: CourseAppProps): React.ReactNode {
         </Container>
       </Navbar>
       <main>
-        <Messages messages={messages} onChange={setMessages} />
+        {messages.length > 0 && (
+          <PageMessages messages={messages} onDismiss={dismissMessage} onClear={clearMessages} />
+        )}
         <StateContext.Provider value={{ ...state, updateState }}>
           <Routes>
             <Route path="/" element={<MainPage />} />
@@ -189,10 +207,18 @@ function CourseApp({ messages, setMessages }: CourseAppProps): React.ReactNode {
             <Route path="/lab" element={<LabPage />} />
             <Route path="/disc" element={<DiscPage />} />
             <Route path="/tutoring" element={<TutoringPage />} />
-            <Route path="/admin" element={<AdminPage />} />
+            <Route
+              path="/admin"
+              element={
+                <ShowSyncContext.Provider value={setShowSync}>
+                  <AdminPage />
+                </ShowSyncContext.Provider>
+              }
+            />
             <Route path="/section/:id" element={<SectionRoute />} />
             <Route path="*" element={<Container>Error: Page not found</Container>} />
           </Routes>
+          <SyncBcoursesModal show={showSync} onClose={() => setShowSync(false)} />
         </StateContext.Provider>
       </main>
     </Router>

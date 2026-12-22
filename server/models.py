@@ -6,7 +6,7 @@ from urllib.parse import quote
 from flask import g
 from flask_login import UserMixin, current_user
 from flask_sqlalchemy import SQLAlchemy
-from sqlalchemy import false, literal, types
+from sqlalchemy import false, literal, true, types
 from sqlalchemy.orm import DeclarativeBase, joinedload, lazyload, selectinload
 
 
@@ -345,6 +345,7 @@ class User(db.Model, UserMixin):
                 attendance.student = self
         for section in list(other.sections_taught):
             section.staff = self
+        RejoinBlock.query.filter_by(user_id=other.id).update({"user_id": self.id})
         self.staff_offerings = self.staff_offerings | other.staff_offerings
         self.admin_offerings = self.admin_offerings | other.admin_offerings
         self.student_offerings = (self.student_offerings | other.student_offerings) - self.staff_offerings
@@ -369,6 +370,7 @@ class User(db.Model, UserMixin):
                 db.session.delete(attendance)
             else:
                 attendance.student = self
+        RejoinBlock.query.filter_by(user_id=other.id, course=key).update({"user_id": self.id})
         if key in other.student_offerings:
             other.student_offerings = other.student_offerings - {key}
             if key not in self.staff_offerings:
@@ -377,6 +379,7 @@ class User(db.Model, UserMixin):
         still_used = (other.canvas_id is not None or other.sections or other.attendances or other.sections_taught
                       or other.student_offerings or other.staff_offerings or other.admin_offerings
                       or ApiKey.query.filter_by(owner_id=other.id).first() is not None
+                      or RejoinBlock.query.filter_by(user_id=other.id).first() is not None
                       or CanvasToken.query.filter_by(user_id=other.id).first() is not None)
         if still_used:
             return False
@@ -521,6 +524,13 @@ class CourseConfig(db.Model):
     id: int = db.Column(db.Integer, primary_key=True)
     course: str = db.Column(db.String(255), index=True)
 
+    # Whether the course uses this type of section: if not, the nav bar has no
+    # link to it. Turning it off turns off the type's can_ settings below
+    # (update_config), but an admin may turn those on again.
+    show_lab: bool = db.Column(db.Boolean, nullable=False, default=True, server_default=true())
+    show_disc: bool = db.Column(db.Boolean, nullable=False, default=True, server_default=true())
+    show_tutoring: bool = db.Column(db.Boolean, nullable=False, default=True, server_default=true())
+
     can_students_join_lab =  db.Column(db.Boolean, default=True)
     can_students_change_lab = db.Column(db.Boolean, default=True)
     can_tutors_change_lab = db.Column(db.Boolean, default=True)
@@ -534,6 +544,13 @@ class CourseConfig(db.Model):
     can_tutors_change_tutoring = db.Column(db.Boolean, default=True)
     can_tutors_reassign_tutoring = db.Column(db.Boolean, default=True)
 
+    # Whether a student staff remove from a section of this type is kept from
+    # joining sections of the type on their own for rejoin_block_hours.
+    block_rejoin_lab: bool = db.Column(db.Boolean, nullable=False, default=False, server_default=false())
+    block_rejoin_disc: bool = db.Column(db.Boolean, nullable=False, default=False, server_default=false())
+    block_rejoin_tutoring: bool = db.Column(db.Boolean, nullable=False, default=False, server_default=false())
+    rejoin_block_hours: int = db.Column(db.Integer, nullable=False, default=48, server_default="48")
+
     message: str = db.Column(db.String(1024), default="")
     # The course staff page linked in the nav bar, if any (#25).
     staff_url: str | None = db.Column(db.String(1024), nullable=True)
@@ -541,6 +558,9 @@ class CourseConfig(db.Model):
     @property
     def json(self):
         return {
+            "showLab": self.show_lab,
+            "showDiscussion": self.show_disc,
+            "showTutoring": self.show_tutoring,
             "canStudentsJoinLab": self.can_students_join_lab,
             "canStudentsChangeLab": self.can_students_change_lab,
             "canTutorsChangeLab": self.can_tutors_change_lab,
@@ -553,9 +573,30 @@ class CourseConfig(db.Model):
             "canStudentsChangeTutoring": self.can_students_change_tutoring,
             "canTutorsChangeTutoring": self.can_tutors_change_tutoring,
             "canTutorsReassignTutoring": self.can_tutors_reassign_tutoring,
+            "blockRejoinLab": self.block_rejoin_lab,
+            "blockRejoinDiscussion": self.block_rejoin_disc,
+            "blockRejoinTutoring": self.block_rejoin_tutoring,
+            "rejoinBlockHours": self.rejoin_block_hours,
             "message": self.message,
             "staffUrl": self.staff_url,
         }
+
+
+class RejoinBlock(db.Model):
+    """Staff removed a student from a section of one type, so until ``until``
+    they can't join sections of that type on their own; staff can still add
+    them. The end is fixed when they're removed, as oh-queue fixes a juggled
+    ticket's rerequest_threshold, so changing the setting later doesn't move it.
+    A student removed again gets another row: the latest end counts."""
+
+    __tablename__ = "rejoin_blocks"
+    id: int = db.Column(db.Integer, primary_key=True)
+    course: str = db.Column(db.String(255), nullable=False)
+    user_id: int = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False, index=True)
+    # Section.name: "Lab", "Discussion" or "Tutoring".
+    section_type: str = db.Column(db.String(255), nullable=False)
+    # Unix seconds.
+    until: int = db.Column(db.Integer, nullable=False, index=True)
 
 
 # offerings.canvas_id is a 32-bit integer. Canvas gives a course on another

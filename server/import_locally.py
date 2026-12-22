@@ -1,7 +1,8 @@
 """
-This file is meant to be run locally on dev for testing. It is not for prod.
-This was included because the import sheet function currently does not work locally.
-The file should be exactly what is passed to the import_sheet function, but in a CSV format.
+Import sections or enrollment from a CSV file, for local development. It is not for prod.
+It needs no Google credentials, unlike importing a Google Sheet, which also works locally
+once you've set them up (see the end of .env.example).
+The CSV should have the same columns and rows as the sheet would.
 """
 
 from __future__ import annotations

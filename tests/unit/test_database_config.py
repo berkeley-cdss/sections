@@ -1,4 +1,4 @@
-"""Production's connection budget (docs/developers.md, "Production Scaling")
+"""Production's connection budget (docs/deploying.md, "Production Scaling")
 counts on each worker holding at most one database connection per thread."""
 
 from server import config

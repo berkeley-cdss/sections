@@ -1,0 +1,31 @@
+# Keeps the actions in .github, the pinned Python packages in
+# requirements-dev.txt and server/requirements.txt, and the npm packages up to date
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    # "/" only covers .github/workflows, so the bootstrap action is listed too
+    directories:
+      - "/"
+      - "/.github/actions/*"
+    schedule:
+      interval: "weekly"
+    # skip releases newer than this, so a malicious one is more likely to be caught first
+    cooldown:
+      default-days: 7
+  # requirements-dev.txt is in the root, requirements.txt in server
+  - package-ecosystem: "pip"
+    directories:
+      - "/"
+      - "/server"
+    schedule:
+      interval: "weekly"
+    # only delays these weekly version bumps, not Dependabot security updates
+    cooldown:
+      default-days: 7
+  # the frontend's packages, in package.json and yarn.lock
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7

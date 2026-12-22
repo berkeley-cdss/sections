@@ -5,7 +5,7 @@ name: Production Deployment
 # To redeploy or roll back, run this workflow from an older tag. Manual runs
 # don't run migrations, so deploy new releases by pushing a tag: a manual run of
 # a tag with migrations production doesn't have is refused (see
-# docs/developers.md).
+# docs/deploying.md).
 on:
   push:
     tags: ['v*']
@@ -196,7 +196,7 @@ jobs:
           service: sections
           region: us-west1
           image: ${{ steps.image.outputs.image }}
-          # Scaling (see docs/developers.md, "Production scaling"):
+          # Scaling (see docs/deploying.md, "Production scaling"):
           # - min 1: one instance stays warm, so nobody waits for a cold start.
           # - concurrency 8: one gunicorn worker with 8 threads (Dockerfile) handles 8
           #   requests at a time; more would queue inside the instance instead of
@@ -206,10 +206,10 @@ jobs:
           #   max_connections (200, shared with oh, which takes up to 90, and
           #   seating). While a deploy shifts traffic, the old revision's
           #   instances overlap the new one's, so avoid deploying during a rush.
-          # Network (see docs/developers.md, "Outbound network"): every outbound
+          # Network (see docs/deploying.md, "Outbound network"): every outbound
           # request leaves through the cdss-web-apps-nat Cloud NAT, from the fixed
           # address that the Cal 1 Card API (C1C) allowlists for roster photos.
-          # Ingress (see docs/developers.md, "Load balancer"): only the
+          # Ingress (see docs/deploying.md, "Load balancer"): only the
           # cdss-web-apps load balancer can reach the service, so nobody can skip it
           # and write their own X-Forwarded-For entry (TRUSTED_PROXY_HOPS below).
           # Removing a flag here doesn't reset it: set the new value (say
@@ -236,7 +236,7 @@ jobs:
           #   that has a newer migration (it keeps serving that database without
           #   it). A manual run of a tag with new migrations is refused above.
           #   Re-running an older tag's push run counts as a push, so it fails
-          #   (docs/developers.md).
+          #   (docs/deploying.md).
           # - CLOUD_SQL_INSTANCE, DB_USER, DB_NAME: Cloud SQL IAM database auth as
           #   the service's own account; no password.
           # - C1C_API_DOMAIN, with the C1C_API_ secrets: Cal 1 Card photos for
