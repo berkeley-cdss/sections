@@ -8,7 +8,7 @@ Requires Python 3.14 and Node 24 (`mise install` picks both up from `mise.toml`)
 
 The commands below are for macOS and Linux. On Windows, use [WSL](https://learn.microsoft.com/en-us/windows/wsl/install) and run them in its Linux shell.
 
-1. Copy `.env.example` to `.env`. Never commit `.env`. By default the app mocks Canvas, so no Canvas credentials are needed (see [Mock Canvas](#mock-canvas)); to use the [Canvas sandbox](#canvas-sandbox) instead, set `MOCK_CANVAS=false` and fill in its `CANVAS_CLIENT_ID` and `CANVAS_CLIENT_SECRET` (ask a maintainer).
+1. Copy `.env.example` to `.env`. Never commit `.env`. By default the app mocks Canvas, so no Canvas credentials are needed (see [Mock Canvas](#mock-canvas)); to use the [Canvas sandbox](#canvas-sandbox) instead, set `MOCK_CANVAS=false` and fill in its `CANVAS_CLIENT_ID` and `CANVAS_CLIENT_SECRET` (ask a maintainer on Slack).
 2. Create a virtual environment and install the server dependencies:
    ```
    python3 -m venv venv
@@ -43,7 +43,7 @@ To fill a course with sections, see [Sample Sections](#sample-sections).
 
 ### Canvas Sandbox
 
-The production Sections app is deployed on GCP Cloud Run and talks to bCourses, UC Berkeley's Canvas. The Canvas sandbox, [ucberkeleysandbox.instructure.com](https://ucberkeleysandbox.instructure.com/), is a separate, real Canvas instance for testing, with its own developer keys, so local development never needs the production bCourses key. Talk to maintainers to be added to the Canvas sandbox. You'll be an admin there, so you can view/edit the development key and create new keys as needed.
+The production Sections app is deployed on GCP Cloud Run and talks to bCourses, UC Berkeley's Canvas. The Canvas sandbox, [ucberkeleysandbox.instructure.com](https://ucberkeleysandbox.instructure.com/), is a separate, real Canvas instance for testing, with its own developer keys, so local development never needs the production bCourses key. Ask the maintainers on Slack to be added to the Canvas sandbox. You'll be an admin there, so you can create developer keys and make your own courses. The sandbox must not hold real student data.
 
 You can do anything you'd like in the sandbox to simulate your desired testing environment (create courses, add students, specify user roles, etc.). To try the staff, admin or student views, give your sandbox account that role in a course. You can make your own course, but we currently have a course set up with users, which you can find (after signing in) by clicking the "Admin" button on the sidebar, then "UC Berkeley Sandbox". Search through the courses for the one titled "Mango 101 (Deokpy Section)".
 
@@ -81,7 +81,7 @@ Use "Mango 101 (Deokpy Section)" (Canvas course `157` on the sandbox), with `MOC
 
 ## Architecture
 
-Sections is a Flask app (`server/`) and a React app (`src/`), with a Postgres database (SQLite in development). Flask renders the pages outside a course, such as the landing page and the list of courses, from `server/templates/`. Everything under `/offerings/<bCourses course id>/` is the React app: Flask sends the same nearly empty page (the build's `index.html`) for each of those URLs, and React Router picks what to show. In development, Vite's dev server serves those pages instead, and passes the other requests to Flask.
+Sections is a Flask app (`server/`) and a React app (`src/`), with a Postgres database (SQLite in development). Flask renders the pages outside a course, such as the landing page and the list of courses, from `server/templates/`. Everything under `/offerings/<bCourses course id>/` is the React app: Flask sends the same nearly empty page (the build's `index.html`) for each of those URLs, and React Router picks what to show. In development, Vite's dev server serves those pages instead, and passes to Flask only the paths listed under `server.proxy` in `vite.config.ts`. A new page that Flask renders has to be added there, or Vite shows the React app in its place.
 
 ### How the page gets its data
 
@@ -136,7 +136,7 @@ A student is in at most one section of each type in a course: joining another mo
 
 ### Signing in and roles
 
-People sign in with bCourses, through Canvas OAuth (`/login/`, which returns to `/authorized/`), and their courses and roles are read only then (`server/login.py`). Someone added to a course, or given a new role, has to log out and sign in again before Sections knows. If they were invited to the course, they have to accept the invitation in bCourses first. A sign-in lasts 12 hours, or 2 hours without a request.
+People sign in with bCourses, through Canvas OAuth (`/login/`, which returns to `/authorized/`), which is when their courses and roles are read (`server/login.py`). Someone added to a course, or given a new role, usually has to log out and sign in again before Sections knows. If they were invited to the course, they have to accept the invitation in bCourses first. A sign-in lasts 12 hours, or 2 hours without a request.
 
 | In bCourses | In Sections |
 | --- | --- |
@@ -149,11 +149,17 @@ Students don't have to sign in to be added. "Sync bCourses Students", on the Adm
 
 Some actions ask bCourses again as the person signed in: syncing students, adding students who aren't in the course yet, and checking whether someone is on staff. Those use the access token from their sign-in, which Sections keeps only for staff, on the server (`server/canvas_tokens.py`). It lasts about an hour, so after that these actions ask them to sign in again.
 
+Staff can also change someone's saved role without that person signing in again:
+
+- Giving a section to someone, on the site or with a sheet import, makes them staff here if bCourses lists them as staff now (`StaffCheck` in `server/course_staff.py`). A sheet import also makes someone staff if they aren't in the course here and nobody has signed in with their email.
+- Syncing with bCourses adds and removes students (`sync_bcourses_changes` in `server/state.py`).
+- Adding students to a section, by email or with a sheet import, makes them students in the course.
+
 ### Settings
 
 A course's settings are the columns of `CourseConfig` in `server/models.py`. To add one:
 
-1. Add the column, with a default, and a [migration](migrations.md). Add it to `CourseConfig.json` too, which goes to everyone signed in to the course.
+1. Add the column and a [migration](migrations.md). Unless it can be blank, give the column `nullable=False`, a `default` for new courses, and a matching `server_default`, which fills in the courses that already have settings. Without the `server_default`, the migration fails on Postgres if any course has settings. Add it to `CourseConfig.json` too, which goes to everyone signed in to the course.
 2. If it's on or off, start its name with `show_`, `can_` or `block_rejoin_`, and `update_config` accepts it. Otherwise, add it to `CONFIG_SETTINGS` in `server/state.py`, and check its value in `update_config`.
 3. Add it to the `CourseConfig` type in `src/models.tsx` and the defaults in `src/StateContext.ts`, then add a control for it in `src/AdminPage.tsx`.
 
