@@ -13,7 +13,7 @@ The `E2E` workflow runs these tests on each push and pull request.
 | `test_admin.py` | An admin sets the staff page link that everyone sees in the nav bar, stops students joining discussions, turns section types off (and confirms before letting students join one that's off), syncs the course's students with bCourses, and merges a student imported under an old email into the same student under their new one. An admin makes, uses, rotates and revokes an API key, finds a student's sections by searching, and is told when no students need to be dropped from tutoring. A switch goes back if its change isn't saved. A sync's result isn't lost by closing its dialog or leaving the page. Messages are in view when the page is scrolled down, and don't cover the header or dialogs. Except for errors, they go away after a while and on another page. Repeats show once. Students can't open the admin page |
 | `test_offerings.py` | A TA imports a course from Canvas. Signing out, then signing in from a course page, returns to that page |
 
-Everyone signs in through `/dev_login/` against the [mock Canvas](developers.md#mock-canvas), as Oski Bear
+Everyone signs in through `/dev_login/` against the [mock Canvas](development.md#mock-canvas), as Oski Bear
 (teacher), Yu Long (TA) or Jimmy Xu (student).
 
 ## How they work
