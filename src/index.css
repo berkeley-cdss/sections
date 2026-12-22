@@ -127,6 +127,13 @@ code {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
 }
 
+/* Stays in view while the messages above it scroll. */
+.page-messages-clear {
+  display: block;
+  position: sticky;
+  bottom: 0;
+}
+
 /* The header's menu opens over the messages, so they can't cover "Log out". */
 .navbar-sections .dropdown-menu {
   z-index: 1031;

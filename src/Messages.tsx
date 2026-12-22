@@ -4,22 +4,16 @@ import type { Message } from "./MessageContext";
 type Props = {
   messages: Array<Message>;
   // Without it, messages can't be dismissed.
-  onChange?: (messages: Array<Message>) => void;
+  onDismiss?: (id: number) => void;
 };
 
-export default function Messages({ messages, onChange }: Props) {
-  const hideMessage = (id: number) =>
-    onChange?.(messages.filter((message) => message.id !== id));
+export default function Messages({ messages, onDismiss }: Props) {
   return (
     <>
-      {messages.map((message) => (
-        <Alert
-          variant={message.variant}
-          onClose={() => hideMessage(message.id)}
-          dismissible={onChange != null}
-          key={message.id}
-        >
-          {message.text}
+      {messages.map(({ id, text, variant, count }) => (
+        <Alert variant={variant} onClose={() => onDismiss?.(id)} dismissible={onDismiss != null} key={id}>
+          {text}
+          {count > 1 && <strong> ×{count}</strong>}
         </Alert>
       ))}
     </>

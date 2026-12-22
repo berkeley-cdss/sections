@@ -97,7 +97,10 @@ function MergeStudentsForm({
           <Modal.Title>Merge Students</Modal.Title>
         </Modal.Header>
         <Modal.Body>
-          <Messages messages={errors} onChange={setErrors} />
+          <Messages
+            messages={errors}
+            onDismiss={(id) => setErrors(errors.filter((error) => error.id !== id))}
+          />
           <p>
             For a student who is in Sections twice, under two emails, because
             their email changed: once under an email no one has signed in with

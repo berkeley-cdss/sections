@@ -1,9 +1,11 @@
 """A course admin changing the course's settings, and what students see as a result."""
 
 import json
+import time
 import urllib.error
 import urllib.request
 
+from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
 
 from server.models import CourseConfig, Section, User
@@ -584,3 +586,146 @@ def test_a_failed_sync_shows_why_next_to_the_button(site):
         assert "bCourses is down." in dialog.text
     finally:
         site.driver.set_window_size(size["width"], size["height"])
+
+
+# Makes the messages' clock 20 times as fast: 30 seconds take 1.5.
+FAST_TIMERS = """
+    const setInterval = window.setInterval;
+    window.setInterval = (f, ms, ...args) => setInterval(f, ms === 500 ? ms / 20 : ms, ...args);
+"""
+NONE_TO_DROP = "No students need to be dropped from tutoring."
+BAD_URL = "The staff page URL must be a web address"
+
+
+def messages(site):
+    """The page's messages, from the top."""
+    return [alert.text for alert in site.driver.find_elements(By.CSS_SELECTOR, ".page-messages .alert")]
+
+
+def send_error(site):
+    site.click("General", site.find('//*[@role="tablist"]'))
+    field = site.find('//input[@id="staff-url"]')
+    field.clear()
+    field.send_keys("not a link")
+    site.click("Save", field.find_element(By.XPATH, ".."))
+
+
+def send_info(site):
+    site.click("Roster Management", site.find('//*[@role="tablist"]'))
+    site.click("Copy Students To Drop (Tutoring)")
+
+
+def test_messages_go_away_after_a_while_but_errors_stay(site):
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    site.driver.execute_script(FAST_TIMERS)
+    send_error(site)
+    site.wait(lambda: len(messages(site)) == 1)
+    send_info(site)
+    site.wait(lambda: len(messages(site)) == 2)
+    stays = lambda: time.sleep(2.5) or len(messages(site)) == 2  # noqa: E731
+    info, error = [site.find(f'//*[@role="alert"][contains(., "{text}")]') for text in (NONE_TO_DROP, BAD_URL)]
+    mouse = ActionChains(site.driver)
+    # Not while the mouse is on any message, which would move if one above it went away.
+    mouse.move_to_element(error).perform()
+    assert stays()
+    # Nor while focus is in one.
+    site.driver.execute_script("arguments[0].focus()", info.find_element(By.CSS_SELECTOR, ".btn-close"))
+    mouse.move_to_element(site.button("Export Students")).perform()
+    assert stays()
+    # Nor while they're behind a dialog.
+    site.driver.execute_script("arguments[0].click()", site.button("Merge Students"))
+    dialog = site.find('//*[@role="dialog"]')
+    assert stays()
+    # Nor while the browser is on another tab.
+    site.driver.execute_script("Object.defineProperty(document, 'hidden', {value: true, configurable: true})")
+    close_dialog(site, dialog)
+    site.driver.execute_script("document.activeElement.blur()")
+    assert stays()
+
+    site.driver.execute_script("delete document.hidden")
+    site.wait(lambda: len(messages(site)) == 1)
+    time.sleep(2.5)
+    assert BAD_URL in messages(site)[0]
+
+
+def test_clear_all_is_never_where_a_messages_x_was(site):
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    send_info(site)
+    x = site.find('//*[@role="alert"]//button').rect
+    send_error(site)
+    clear_all = site.button("Clear all").rect
+    # Not in line with the Xs, since closing a message moves it up.
+    assert clear_all["x"] + clear_all["width"] < x["x"]
+    assert clear_all["y"] >= max(alert.rect["y"] + alert.rect["height"] for alert in
+                                 site.driver.find_elements(By.CSS_SELECTOR, ".page-messages .alert"))
+
+
+def test_closing_a_message_with_the_mouse_doesnt_stop_the_clock(site):
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    site.driver.execute_script(FAST_TIMERS)
+    send_info(site)
+    site.wait(lambda: len(messages(site)) == 1)
+    mouse = ActionChains(site.driver)
+    mouse.move_to_element(site.find('//*[@role="alert"]')).perform()
+    site.driver.execute_script("arguments[0].click()", site.button("General"))
+    field = site.find('//input[@id="staff-url"]')
+    field.send_keys("not a link")
+    site.driver.execute_script("arguments[0].click()", site.button("Save", field.find_element(By.XPATH, "..")))
+    site.wait(lambda: len(messages(site)) == 2)
+    # The error, on top, was the one under the mouse; what's left moves up under it.
+    site.find('(//*[@role="alert"])[1]//button').click()
+    site.wait(lambda: len(messages(site)) == 1)
+    mouse.move_to_element(site.find('//input[@id="staff-url"]')).perform()
+    site.wait(lambda: messages(site) == [])
+
+
+def test_repeated_messages_show_once_with_a_count(site):
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    send_info(site)
+    site.wait(lambda: messages(site) == [NONE_TO_DROP])
+    send_error(site)
+    site.wait(lambda: len(messages(site)) == 2)
+    send_info(site)
+    # Back on top, since it's the latest.
+    site.wait(lambda: messages(site)[0] == f"{NONE_TO_DROP} ×2")
+    assert len(messages(site)) == 2
+
+    site.click("Clear all")
+    site.wait(lambda: messages(site) == [])
+
+
+def test_messages_other_than_errors_clear_on_another_page(site, database):
+    with database() as session:
+        session.get(Section, LAB_ID).students = []
+        session.commit()
+    site.visit(f"{OFFERING}/admin", TEACHER)
+    # 5 times as fast: a message is new for 1 second, and goes away after 6.
+    site.driver.execute_script(FAST_TIMERS.replace("ms / 20", "ms / 5"))
+    header = site.driver.find_element(By.CSS_SELECTOR, ".navbar-sections")
+    send_error(site)
+    site.wait(lambda: len(messages(site)) == 1)
+    # One that hasn't been in view yet stays, however long ago it was sent.
+    site.driver.execute_script("Object.defineProperty(document, 'hidden', {value: true, configurable: true})")
+    send_info(site)
+    site.wait(lambda: len(messages(site)) == 2)
+    time.sleep(1.5)
+    site.click("Lab", header)
+    site.wait(lambda: site.driver.current_url.endswith("/lab"))
+    assert len(messages(site)) == 2
+
+    site.driver.execute_script("delete document.hidden")
+    time.sleep(1.5)
+    assert len(messages(site)) == 2
+    site.click("Discussion", header)
+    site.wait(lambda: len(messages(site)) == 1, timeout=2)
+    assert BAD_URL in messages(site)[0]
+
+    # A section that couldn't be deleted redirects home, where the error says why.
+    site.visit(f"{OFFERING}/section/{LAB_ID}", TEACHER)
+    site.click("Roster", site.find('//*[@role="tablist"]'))
+    site.driver.execute_script(HOLD_ANSWERS, "delete_section")
+    site.click("Delete Section")
+    site.wait(lambda: site.driver.execute_script("return window.held.length") == 1)
+    site.driver.execute_script("window.release(0, 'It has students.')")
+    site.wait(lambda: site.driver.current_url.rstrip("/") == f"{site.base_url}{OFFERING}")
+    site.wait(lambda: messages(site) == ["It has students."])
