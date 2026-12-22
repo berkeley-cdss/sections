@@ -4,7 +4,7 @@ How the code fits together. To set up the app on your computer, see [Developing 
 
 ## Architecture
 
-Sections is a Flask app (`server/`) and a React app (`src/`), with a Postgres database (SQLite in development). Flask renders the pages outside a course, such as the landing page and the list of courses, from `server/templates/`. Everything under `/offerings/<bCourses course id>/` is the React app: Flask sends the same nearly empty page (the build's `index.html`) for each of those URLs, and React Router picks what to show. In development, Vite's dev server serves those pages instead, and passes the other requests to Flask.
+Sections is a Flask app (`server/`) and a React app (`src/`), with a Postgres database (SQLite in development). Flask renders the pages outside a course, such as the landing page and the list of courses, from `server/templates/`. Everything under `/offerings/<bCourses course id>/` is the React app: Flask sends the same nearly empty page (the build's `index.html`) for each of those URLs, and React Router picks what to show. In development, Vite's dev server serves those pages instead, and passes to Flask only the paths listed under `server.proxy` in `vite.config.ts`. A new page that Flask renders has to be added there, or Vite shows the React app in its place.
 
 ### How the page gets its data
 
@@ -57,7 +57,7 @@ A student is in at most one section of each type in a course: joining another mo
 
 ### Signing in and roles
 
-People sign in with bCourses, and their courses and roles are read only then (`server/login.py`). Someone added to a course, or given a new role, has to log out and sign in again before Sections knows. If they were invited to the course, they have to accept the invitation in bCourses first. A sign-in lasts 12 hours, or 2 hours without a request.
+People sign in with bCourses, which is when their courses and roles are read (`server/login.py`). Someone added to a course, or given a new role, usually has to log out and sign in again before Sections knows. If they were invited to the course, they have to accept the invitation in bCourses first. A sign-in lasts 12 hours, or 2 hours without a request.
 
 | In bCourses | In Sections |
 | --- | --- |
@@ -68,11 +68,17 @@ People sign in with bCourses, and their courses and roles are read only then (`s
 
 Some actions ask bCourses again as the person signed in: syncing students, adding students who aren't in the course yet, and checking whether someone is on staff. Those use the access token from their sign-in, which Sections keeps only for staff, on the server (`server/canvas_tokens.py`). It lasts about an hour, so after that these actions ask them to sign in again.
 
+Staff can also change someone's saved role without that person signing in again:
+
+- Giving a section to someone, on the site or with a sheet import, makes them staff here if bCourses lists them as staff now (`StaffCheck` in `server/course_staff.py`). A sheet import also makes someone staff if they aren't in the course here and nobody has signed in with their email.
+- Syncing with bCourses adds and removes students (`sync_bcourses_changes` in `server/state.py`).
+- Adding students to a section, by email or with a sheet import, makes them students in the course.
+
 ### Settings
 
 A course's settings are the columns of `CourseConfig` in `server/models.py`. To add one:
 
-1. Add the column, with a default, and a [migration](migrations.md). Add it to `CourseConfig.json` too, which goes to everyone signed in to the course.
+1. Add the column and a [migration](migrations.md). Unless it can be blank, give the column `nullable=False`, a `default` for new courses, and a matching `server_default`, which fills in the courses that already have settings. Without the `server_default`, the migration fails on Postgres if any course has settings. Add it to `CourseConfig.json` too, which goes to everyone signed in to the course.
 2. If it's on or off, start its name with `show_`, `can_` or `block_rejoin_`, and `update_config` accepts it. Otherwise, add it to `CONFIG_SETTINGS` in `server/state.py`, and check its value in `update_config`.
 3. Add it to the `CourseConfig` type in `src/models.tsx` and the defaults in `src/StateContext.ts`, then add a control for it in `src/AdminPage.tsx`.
 
