@@ -88,7 +88,7 @@ gcloud run services describe sections-staging --region=us-west1 --project=stagin
 
 Staging's variables are production's, except that `FLASK_ENV` is `staging`, `CLOUD_SQL_INSTANCE`, `DB_USER` and `GOOGLE_SERVICE_ACCOUNT_EMAIL` name staging's instance and account, and there are no `C1C_API_` settings. `RUN_MIGRATIONS` is always `true`.
 
-Staging's images are deleted after 14 days, except for the 15 newest of each app's `main` builds. A release copies its image from staging, so tag a commit while its image is still there. Production keeps its own copy of each release, for rollbacks. It has a rule to delete images older than 30 days, except for the 10 newest, but only as a dry run, so nothing is deleted there yet.
+Staging's images are deleted after 14 days, except for the 15 newest of each app's `main` builds. A release copies its image from staging, so tag a commit while its image is still there. Production keeps its own copy of each release, for rollbacks. There, images older than 30 days are deleted, except for the 10 newest, so you can roll back through the last 10 releases, and to any others from the last 30 days.
 
 To change either rule, pass `gcloud artifacts repositories set-cleanup-policies` a file with all of the repository's rules: it replaces them all, and drops any that are missing from the file.
 
