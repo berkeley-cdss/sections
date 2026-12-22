@@ -16,18 +16,18 @@ If you're unsure whether a change fits, open an [issue](https://github.com/berke
 
 Codecov also comments on each PR, and its check fails if the PR lowers the server tests' total coverage. That check isn't required to merge, but add tests rather than ignore it.
 
-## Guidelines
-
-- Aim for **singular, focused updates.** If your contribution spans multiple features, consider submitting separate PRs. For complex overhauls that can't be easily split, please keep maintainers in the loop to ensure a smooth merge.
-- Follow the existing **style and structure** of the code and docs.
-- Use **inclusive language**, both in your documentation and code.
-
 Some changes need something more:
 
 - **A new page** has to be added to the accessibility audit, or its tests fail (see [a11y.md](docs/a11y.md)).
 - **A new environment variable** goes in `.env.example`, both deployment workflows (`deploy-production.yml` and `pr-staging.yml`), and staging's Cloud Run service, whose variables are set by hand.
 - **A script, style or font from another site** is blocked by the Content-Security-Policy (`server/security_headers.py`). Bundle it instead.
 - **A new Canvas API scope** needs approval from bCourses for the production key. Read [Canvas API Keys](README.md#canvas-api-keys) before starting.
+
+## Guidelines
+
+- Aim for **singular, focused updates.** If your contribution spans multiple features, consider submitting separate PRs. For complex overhauls that can't be easily split, please keep maintainers in the loop to ensure a smooth merge.
+- Follow the existing **style and structure** of the code and docs.
+- Use **inclusive language**, both in your documentation and code.
 
 ## Releases
 
