@@ -9,6 +9,7 @@
 ## Documentation
 
 - **[Developing Sections](docs/developers.md):** local setup, the mock Canvas and the Canvas sandbox, roles and sign-in, and sample data.
+- **[Development](docs/development.md):** how the code fits together: the API, courses, sign-in, settings, and where things are.
 - **[Testing](docs/testing.md):** unit tests, coverage, and the [end to end tests](docs/e2e.md) and [accessibility audit](docs/a11y.md).
 - **[Database Migrations](docs/migrations.md):** changing the schema, and why PR previews can't run migrations.
 - **[Operations](docs/operations.md):** the Google Cloud setup, staging's settings, logs, backups and secrets.
@@ -17,7 +18,7 @@
 
 ## Quick Start
 
-Requires Python 3.14 and Node 24 (`mise install` picks both up from `mise.toml`). On Windows, use [WSL](https://learn.microsoft.com/en-us/windows/wsl/install). From the repository root:
+Requires Python 3.14 and Node 24 (`mise install` picks both up from `mise.toml`), and Yarn 1, which doesn't come with Node (`npm install --global yarn`). On Windows, use [WSL](https://learn.microsoft.com/en-us/windows/wsl/install). From the repository root:
 
 ```
 cp .env.example .env
