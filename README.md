@@ -6,8 +6,6 @@
 
 **Sections** is a web app for UC Berkeley courses to run their lab, discussion and tutoring sections, connected to bCourses (Canvas). Course staff set up sections, import them from a spreadsheet, manage rosters and take attendance. Students join sections and see their attendance history.
 
-To use Sections, visit [sections.data8.org](https://sections.data8.org).
-
 ## Documentation
 
 - **[Developing Sections](docs/developers.md):** local setup, the mock Canvas and the Canvas sandbox, roles and sign-in, and sample data.
