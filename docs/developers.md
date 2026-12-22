@@ -73,7 +73,7 @@ Use "Mango 101 (Deokpy Section)" (Canvas course `157` on the sandbox), with `MOC
 
 ## Deploying
 
-- **PR previews:** every PR deploys a preview (`.github/workflows/pr-staging.yml`) that uses the staging database. See [Migrations and PR Previews](migrations.md#migrations-and-pr-previews).
+- **PR previews:** each pull request from a branch in this repository, except Dependabot's, is deployed as a preview on the staging project (`.github/workflows/pr-staging.yml`), and the preview's URL is commented on the PR. Previews share the staging database and never run migrations; see [Migrations and PR Previews](migrations.md#migrations-and-pr-previews).
 - **Staging:** every push to `main` is built and deployed to `sections-staging` by a Cloud Build trigger in `staging-cdss-web-apps`. Each image is tagged with its commit SHA.
 - **Production:** pushing a `v*` tag, or publishing a GitHub Release that creates one, runs `.github/workflows/deploy-production.yml`. It waits for a reviewer's approval in the `production` environment. The first time a commit is released, it copies staging's image of that commit, with the same digest, into the `sections` repository in `production-cdss-web-apps`. It then deploys that image to the `sections` service, so production runs exactly what staging ran. Tag a commit on `main` that staging has built.
   - To roll back, run the workflow from an older tag ("Run workflow", then choose the tag). It deploys production's own copy of that image, so it works even after staging has deleted old images. A manual run doesn't run migrations: the older code keeps working on the newer database (see [Migrations](migrations.md)), and couldn't migrate it anyway.
