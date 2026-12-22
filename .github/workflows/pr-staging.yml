@@ -23,9 +23,11 @@ concurrency:
   group: preview-sections-pr-${{ github.event.number }}
   cancel-in-progress: true
 
+# Dependabot PRs get no preview: they run their own changed workflows before
+# review, so a bumped action would otherwise get the deployer's GCP access unreviewed.
 jobs:
   cleanup-preview-service:
-    if: github.event.action == 'closed'
+    if: github.event.action == 'closed' && github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
       - id: auth
@@ -41,7 +43,7 @@ jobs:
             --quiet || true
 
   deploy-preview-service:
-    if: github.event.action != 'closed'
+    if: github.event.action != 'closed' && github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
