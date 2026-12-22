@@ -35,16 +35,16 @@ export default function ImportEnrollmentModal({ show, onClose }: Props) {
         </a>{" "}
         as an example.{" "}
         <p>
-          Make sure to make it visible to anyone with the link
+          Share your spreadsheet as a Viewer with{" "}
           {state.serviceAccountEmail != null ? (
-            <>
-              , or share it directly with{" "}
-              <a href={`mailto:${state.serviceAccountEmail}`} target="__blank">
-                {state.serviceAccountEmail}
-              </a>
-            </>
-          ) : null}
-          .
+            <a href={`mailto:${state.serviceAccountEmail}`} target="__blank">
+              {state.serviceAccountEmail}
+            </a>
+          ) : (
+            "the app’s service account (ask the Sections maintainers for its email)"
+          )}
+          , so that Sections can read it. It has student records, so don&rsquo;t
+          make it visible to anyone with the link.
         </p>
         <FormControl
           value={sheet ?? ""}
