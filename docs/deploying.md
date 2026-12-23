@@ -29,6 +29,13 @@ Python runs one thread at a time per worker, so an instance's throughput is set 
 
 Production is reached at `sections.berkeley.edu` through the `cdss-web-apps` external Application Load Balancer in `production-cdss-web-apps`, shared with oh (`oh.berkeley.edu`) and seating (`seating.berkeley.edu`). Its URL map sends each host to the service's serverless network endpoint group (`sections-neg`). The workflow's `--ingress=internal-and-cloud-load-balancing` lets the internet reach the service only through the load balancer, so the `run.app` URL returns 404 from outside. It also admits internal traffic: a workload in the project, such as a service on `cdss-web-apps-vpc`, can still call the `run.app` URL directly and choose its own `X-Forwarded-For`.
 
+Campus DNS for `berkeley.edu` holds two records for `sections.berkeley.edu`, and both need to stay:
+
+- **`sections.berkeley.edu`**, an A record to the load balancer's address (`cdss-web-apps-ip`).
+- **`_acme-challenge.sections.berkeley.edu`**, a CNAME that lets Google issue and renew the certificate, `sections-cert`. Without it, the site keeps working until the certificate expires, then browsers show security warnings. To see the value it should have, run `gcloud certificate-manager dns-authorizations describe sections-dns-auth --project=production-cdss-web-apps`.
+
+`gcloud certificate-manager certificates describe sections-cert --project=production-cdss-web-apps` shows the certificate `ACTIVE` once both resolve; until then, HTTPS to the host fails.
+
 The load balancer adds `<client address>, <load balancer address>` to `X-Forwarded-For`, so the workflow sets `TRUSTED_PROXY_HOPS=1`: the failed API key limit (see [API](api.md)) counts attempts against the entry before the load balancer's. The two settings go together:
 
 - With ingress open, someone calling the `run.app` URL with a made-up `X-Forwarded-For` would be counted under that made-up address, and could send a new one with each guess.
