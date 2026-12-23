@@ -8,11 +8,10 @@ import flask
 import pytest
 import requests
 import sentry_sdk
-import sqlalchemy
 from flask import request
 from sentry_sdk.transport import Transport
 
-from server import config, sentry
+from server import sentry
 from server.application import create_app
 from server.sentry import init_sentry
 from tests.unit.support import TEST_CONFIG
@@ -130,15 +129,23 @@ def app(reports):
     return app
 
 
-def test_a_crash_is_reported_without_what_was_submitted(app, reports):
-    response = app.test_client().post("/crash?code=CODE123", data={"email": "oski@berkeley.edu", "sid": "3031234567"})
+def test_a_crash_is_reported_without_what_was_submitted(app, reports, caplog):
+    response = app.test_client().post(
+        "/crash?code=CODE123", data={"email": "oski@berkeley.edu", "sid": "3031234567"},
+        headers={"Referer": "https://localhost/authorized/?code=CODE123", "Forwarded": "for=192.0.2.1"})
     assert response.status_code == 500
     [error] = reports.of("event")
     [exception] = error["exception"]["values"]
-    assert exception["value"] == "('no such student: [email]', 8)"
+    assert exception["type"] == "ValueError"
+    assert not exception.get("value")
     assert exception["stacktrace"]["frames"][-1]["function"] == "crash"
-    assert len(reports.of("transaction")) == 1
-    for secret in ("TOKEN123", "CODE123", "oski@berkeley.edu", "3031234567"):
+    assert error["request"] == {"method": "POST", "url": "http://localhost/crash"}
+    assert f"to Sentry, as event {error['event_id']}" in caplog.text
+    [trace] = reports.of("transaction")
+    assert trace["request"] == error["request"]
+    for report in (error, trace):
+        assert not (report.get("breadcrumbs") or {}).get("values")
+    for secret in ("TOKEN123", "CODE123", "oski@berkeley.edu", "3031234567", "192.0.2.1"):
         assert secret not in json.dumps(reports.sent)
 
 
@@ -150,36 +157,13 @@ def test_a_traced_request_leaves_out_what_was_submitted(app, reports):
     assert "oski@berkeley.edu" not in json.dumps(trace)
 
 
-def test_a_logged_error_is_reported_without_emails(app, reports):
+def test_a_logged_error_is_reported_without_its_values(app, reports):
     with app.test_request_context():
-        app.logger.error("Couldn't email %s", "oski@berkeley.edu")
+        app.logger.error("Couldn't email %s", "oski" + "@berkeley.edu", extra={"sid": SID})
     [error] = reports.of("event")
-    assert error["logentry"]["formatted"] == "Couldn't email [email]"
+    assert error["logentry"] == {"message": "Couldn't email %s"}
     assert "oski@berkeley.edu" not in json.dumps(error)
-
-
-def test_database_errors_leave_out_the_statements_values(app, reports):
-    engine = sqlalchemy.create_engine("sqlite://", **config._database_config(True)["SQLALCHEMY_ENGINE_OPTIONS"])
-    try:
-        with app.test_request_context(), engine.connect() as connection:
-            connection.execute(sqlalchemy.text("INSERT INTO tokens VALUES (:token)"), {"token": "TOKEN" + "123"})
-    except sqlalchemy.exc.OperationalError:
-        app.logger.exception("Couldn't save")
-    engine.dispose()
-    [error] = reports.of("event")
-    assert "no such table: tokens" in json.dumps(error)
-    assert "TOKEN123" not in json.dumps(error)
-
-
-@pytest.mark.parametrize("message", [
-    "null value in column\nDETAIL:  Failing row contains (1, Oski\nBear, TOKEN123).\n\n[SQL: INSERT INTO users]",
-    "{'S': 'ERROR', 'D': 'Failing row contains (1, Oski\\nBear, TOKEN123).', 'n': 'users'} [SQL: INSERT INTO users]",
-    "{'S': 'ERROR', 'D': \"Failing row contains (1, Oski O'Bear, TOKEN123).\", 'n': 'users'} [SQL: INSERT INTO users]",
-])
-def test_postgres_errors_leave_out_the_row(message):
-    redacted = sentry.redact(message)
-    assert "[Filtered]" in redacted and "[SQL: INSERT INTO users]" in redacted
-    assert "Oski" not in redacted and "TOKEN123" not in redacted
+    assert SID not in json.dumps(error)
 
 
 def test_requests_to_other_services_are_not_recorded(app, reports):
@@ -212,8 +196,12 @@ def test_requests_to_other_services_are_not_recorded(app, reports):
 
 
 def test_requests_cannot_ask_to_be_traced(app, reports, monkeypatch):
-    monkeypatch.setattr(sentry, "TRACE_RATE", 0)
-    app.test_client().get("/ok", headers={"sentry-trace": "a" * 32 + "-" + "b" * 16 + "-1"})
+    # The SDK follows both headers, given our organization's ID (the DSN's "o1").
+    monkeypatch.setattr(sentry, "TRACE_RATE", 0.2)
+    monkeypatch.setattr(sentry.random, "random", lambda: 0.5)
+    app.test_client().get("/ok", headers={
+        "sentry-trace": "a" * 32 + "-" + "b" * 16 + "-1",
+        "baggage": "sentry-org_id=1,sentry-sample_rand=0.000001,sentry-trace_id=" + "a" * 32})
     assert reports.sent == []
 
 
@@ -230,3 +218,11 @@ def test_only_errors_wait_for_their_report_to_be_sent(app, monkeypatch):
     assert flushes == []
     client.get("/crash?email=oski@berkeley.edu")
     assert flushes == [{"timeout": 2}]
+
+
+def test_one_request_at_a_time_waits_for_reports(app, monkeypatch):
+    flushes = []
+    monkeypatch.setattr(sentry_sdk, "flush", lambda **options: flushes.append(options))
+    with sentry.sending:
+        assert app.test_client().get("/crash?email=oski@berkeley.edu").status_code == 500
+    assert flushes == []
