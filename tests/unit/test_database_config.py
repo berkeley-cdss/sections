@@ -29,6 +29,6 @@ def test_cloud_sql_caps_each_worker_at_one_connection_per_thread(monkeypatch):
 def test_sqlite_keeps_its_own_pool(monkeypatch):
     monkeypatch.delenv("CLOUD_SQL_INSTANCE", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
-    assert config._database_config(True)["SQLALCHEMY_ENGINE_OPTIONS"] == {"pool_pre_ping": True}
+    assert config._database_config(True)["SQLALCHEMY_ENGINE_OPTIONS"] == {"pool_pre_ping": True, "hide_parameters": True}
     monkeypatch.setenv("DATABASE_URL", "sqlite://")
-    assert config._database_config(False)["SQLALCHEMY_ENGINE_OPTIONS"] == {"pool_pre_ping": True}
+    assert config._database_config(False)["SQLALCHEMY_ENGINE_OPTIONS"] == {"pool_pre_ping": True, "hide_parameters": True}
