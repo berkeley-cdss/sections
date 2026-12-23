@@ -31,6 +31,12 @@ The app's own warnings have no severity in Cloud Logging, so search for their te
 
 For staging, use its project and service in the same command.
 
+### Errors
+
+The server reports unexpected errors to [Sentry](https://sentry.io), in the `sections` project, from production, staging and PR previews. Each is tagged with its environment (`production`, `staging` or `preview`) and its release: the tag in production, the PR's commit in a preview, and the Cloud Run revision on staging. Every error is sent, and 1 request in 5 is traced for performance (`server/sentry.py`). Tracebacks leave out variables' values, which can include Canvas access tokens. Errors in the browser aren't reported.
+
+A deployment only reports if `SENTRY_DSN` is set. The production and preview workflows take it from the repository's `SENTRY_DSN` [Actions variable](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-variables), and on staging it's set on the service ([Staging](#staging)). It isn't a secret: it only lets someone send reports, not read them.
+
 ### Alerts
 
 There are none. If the site is down, look at the logs above and at `/health`: a 503 with a message about migrations means the database doesn't have a migration the code needs (see [Database Migrations](migrations.md)). If a release caused it, roll back (see [Deploying](deploying.md)).
@@ -86,7 +92,7 @@ For a secret, use `--update-secrets=NAME=<secret>:latest`, after letting `sectio
 gcloud run services describe sections-staging --region=us-west1 --project=staging-cdss-web-apps
 ```
 
-Staging's variables are production's, except that `FLASK_ENV` is `staging`, `CLOUD_SQL_INSTANCE`, `DB_USER` and `GOOGLE_SERVICE_ACCOUNT_EMAIL` name staging's instance and account, and there are no `C1C_API_` settings or `TRUSTED_PROXY_HOPS`. Don't add `TRUSTED_PROXY_HOPS`: staging is reached directly, not through the [load balancer](deploying.md#load-balancer), so anyone could get around the failed API key limit with a made-up `X-Forwarded-For`. `RUN_MIGRATIONS` is always `true`.
+Staging's variables are production's, except that `FLASK_ENV` is `staging`, `CLOUD_SQL_INSTANCE`, `DB_USER` and `GOOGLE_SERVICE_ACCOUNT_EMAIL` name staging's instance and account, and there are no `C1C_API_` settings, `SENTRY_RELEASE` or `TRUSTED_PROXY_HOPS`. Don't add `TRUSTED_PROXY_HOPS`: staging is reached directly, not through the [load balancer](deploying.md#load-balancer), so anyone could get around the failed API key limit with a made-up `X-Forwarded-For`. `RUN_MIGRATIONS` is always `true`.
 
 Staging's images are deleted after 14 days, except for the 15 newest of each app's `main` builds. A release copies its image from staging, so tag a commit while its image is still there. Production keeps its own copy of each release, for rollbacks. There, images older than 30 days are deleted, except for the 10 newest, so you can roll back through the last 10 releases, and to any others from the last 30 days.
 

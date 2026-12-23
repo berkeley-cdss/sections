@@ -176,6 +176,7 @@ A course's settings are the columns of `CourseConfig` in `server/models.py`. To 
 | `server/c1c_service.py` | Roster photos, from the Cal 1 Card API |
 | `server/fake_canvas.py`, `dev_login.py` | The stand-in for bCourses in development |
 | `server/api_keys.py` | API keys for scripts |
+| `server/sentry.py` | Reporting errors to Sentry (see [operations.md](operations.md#errors)) |
 | `server/schema_check.py`, `migrations/` | Database migrations (see [Database Migrations](migrations.md)) |
 | `server/config.py`, `.env.example` | Settings from environment variables |
 | `src/App.tsx` | The React app's state and routes |

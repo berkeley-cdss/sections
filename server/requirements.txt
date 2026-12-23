@@ -16,5 +16,6 @@ pg8000==1.31.5
 psycopg2-binary==2.9.12
 python-dotenv==1.2.4
 requests==2.34.2
+sentry-sdk[flask]==2.76.0
 SQLAlchemy==2.0.52
 Werkzeug==3.1.9

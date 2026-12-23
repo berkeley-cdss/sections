@@ -248,8 +248,13 @@ jobs:
           # - TRUSTED_PROXY_HOPS: the load balancer adds one X-Forwarded-For entry
           #   after the client's, so failed API key attempts are counted per client
           #   (server/api_keys.py). Only right while ingress (above) is restricted.
+          # - SENTRY_DSN comes from the repository's SENTRY_DSN variable; without it,
+          #   the app doesn't report to Sentry. SENTRY_RELEASE tags each error with
+          #   the release tag that was deployed.
           env_vars: |
             FLASK_ENV=production
+            SENTRY_DSN=${{ vars.SENTRY_DSN }}
+            SENTRY_RELEASE=${{ github.ref_name }}
             RUN_MIGRATIONS=${{ github.event_name == 'push' }}
             CANVAS_SERVER_URL=https://bcourses.berkeley.edu/
             ADMIN_OVERRIDE_CANVAS_COURSE_ID=1549197
