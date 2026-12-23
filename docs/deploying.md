@@ -27,7 +27,20 @@ Python runs one thread at a time per worker, so an instance's throughput is set 
 
 ## Load Balancer
 
-Production is reached at `sections.berkeley.edu` through the `cdss-web-apps` external Application Load Balancer in `production-cdss-web-apps`, shared with oh (`oh.berkeley.edu`) and seating (`seating.berkeley.edu`). Its URL map sends each host to the service's serverless network endpoint group (`sections-neg`). The workflow's `--ingress=internal-and-cloud-load-balancing` lets the internet reach the service only through the load balancer, so the `run.app` URL returns 404 from outside. It also admits internal traffic: a workload in the project, such as a service on `cdss-web-apps-vpc`, can still call the `run.app` URL directly and choose its own `X-Forwarded-For`.
+Production is reached at `sections.berkeley.edu` through the `cdss-web-apps` external Application Load Balancer in `production-cdss-web-apps`, shared with oh (`oh.berkeley.edu`) and seating (`seating.berkeley.edu`). Its URL map sends each host to its service's serverless network endpoint group (`sections-neg` here). The workflow's `--ingress=internal-and-cloud-load-balancing` lets the internet reach the service only through the load balancer, so the `run.app` URL returns 404 from outside. It also admits internal traffic: a workload in the project, such as a service on `cdss-web-apps-vpc`, can still call the `run.app` URL directly and choose its own `X-Forwarded-For`.
+
+The load balancer itself was made by hand, once, for all three apps: the address `cdss-web-apps-ip`, the URL map `cdss-web-apps-url-map` (any other host is redirected to `sections.berkeley.edu`), the proxies `cdss-web-apps-https-proxy` and `cdss-web-apps-http-proxy` (whose URL map `cdss-web-apps-http-redirect` sends every request to HTTPS), their forwarding rules, and the certificate map `cdss-web-apps-cert-map`. These commands make this app's part:
+
+```
+P=production-cdss-web-apps
+gcloud compute network-endpoint-groups create sections-neg --region=us-west1 --network-endpoint-type=serverless --cloud-run-service=sections --project=$P
+gcloud compute backend-services create sections-backend --global --load-balancing-scheme=EXTERNAL_MANAGED --protocol=HTTP --project=$P
+gcloud compute backend-services add-backend sections-backend --global --network-endpoint-group=sections-neg --network-endpoint-group-region=us-west1 --project=$P
+gcloud compute url-maps add-path-matcher cdss-web-apps-url-map --path-matcher-name=sections --default-service=sections-backend --new-hosts=sections.berkeley.edu --global --project=$P
+gcloud certificate-manager dns-authorizations create sections-dns-auth --domain=sections.berkeley.edu --project=$P
+gcloud certificate-manager certificates create sections-cert --domains=sections.berkeley.edu --dns-authorizations=sections-dns-auth --project=$P
+gcloud certificate-manager maps entries create sections-entry --map=cdss-web-apps-cert-map --hostname=sections.berkeley.edu --certificates=sections-cert --project=$P
+```
 
 Campus DNS for `berkeley.edu` holds two records for `sections.berkeley.edu`, and both need to stay:
 
@@ -44,7 +57,7 @@ The load balancer adds `<client address>, <load balancer address>` to `X-Forward
 To check the setting, send a request with a bad key and a made-up address from a machine whose public address you know:
 
 ```
-curl -X POST -H "Authorization: Bearer sections_bad" -H "X-Forwarded-For: 1.2.3.4" https://sections.berkeley.edu/offerings/<canvas course id>/api/sudo/refresh_state
+curl -X POST -H "Authorization: Bearer sections_bad" -H "X-Forwarded-For: 1.2.3.4" https://sections.berkeley.edu/offerings/<bCourses course id>/api/sudo/refresh_state
 ```
 
 The `sections.api_keys` log line `refused POST ... from <address>` should show your address, not `1.2.3.4` or a Google one. If it doesn't, log `X-Forwarded-For` for a moment and set `TRUSTED_PROXY_HOPS` to the number of entries after your address. Staging and PR previews are reached directly, so they keep the default, 0.
