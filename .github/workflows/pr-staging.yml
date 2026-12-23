@@ -77,12 +77,17 @@ jobs:
           # variable named after its text.
           # - RUN_MIGRATIONS is never set: previews share the staging database.
           # - PREVIEW_PR lets the app explain that a PR adding a migration can't run
-          #   as a preview.
+          #   as a preview. It also makes the preview report to Sentry as "preview".
+          # - SENTRY_DSN comes from the repository's SENTRY_DSN variable; without it,
+          #   the preview doesn't report. SENTRY_RELEASE is the PR's commit, so errors
+          #   can be told apart from one push to the next.
           # - CLOUD_SQL_INSTANCE, DB_USER, DB_NAME: Cloud SQL IAM database auth as
           #   the service's own account; no password.
           env_vars: |
             FLASK_ENV=staging
             PREVIEW_PR=${{ github.event.number }}
+            SENTRY_DSN=${{ vars.SENTRY_DSN }}
+            SENTRY_RELEASE=${{ github.event.pull_request.head.sha }}
             CANVAS_SERVER_URL=https://ucberkeley.test.instructure.com/
             ADMIN_OVERRIDE_CANVAS_COURSE_ID=1549197
             GOOGLE_SERVICE_ACCOUNT_EMAIL=sections-app@staging-cdss-web-apps.iam.gserviceaccount.com

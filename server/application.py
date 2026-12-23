@@ -17,6 +17,7 @@ from server.login import create_login_client
 from server.models import db
 from server.schema_check import check_schema_before_requests
 from server.security_headers import add_security_headers
+from server.sentry import init_sentry
 from server.state import create_state_client
 
 SERVER_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -47,6 +48,7 @@ def create_app(test_config: dict | None = None) -> Flask:
         load_config(app)
     else:
         app.config.update(test_config)
+    init_sentry(app)
     db.init_app(app)
     # Compresses responses for browsers that accept it: the React build's script, about 1.3 MB,
     # goes out at about 240 KB, and the course pages' JSON shrinks as much. Through compress_response

@@ -31,7 +31,11 @@ def _database_config(is_dev: bool) -> dict:
     # "Production Scaling" budget counts on (SQLAlchemy's default allows 15): one
     # per thread (Dockerfile). A request uses one at a time: schema_check's closes
     # before the request's own session opens one. Replaced for SQLite below.
-    engine_options = {"pool_pre_ping": True, "pool_size": int(os.getenv("GUNICORN_THREADS") or 8), "max_overflow": 0}
+    # hide_parameters leaves a failed statement's values, which can be Canvas access tokens or
+    # students' details, out of the error SQLAlchemy logs. Postgres's own message can still quote
+    # a row or key.
+    engine_options = {"pool_pre_ping": True, "hide_parameters": True,
+                      "pool_size": int(os.getenv("GUNICORN_THREADS") or 8), "max_overflow": 0}
     instance = os.getenv("CLOUD_SQL_INSTANCE")
     if instance:
         engine_options["creator"] = _cloud_sql_creator(instance, _require("DB_USER"), _require("DB_NAME"))
@@ -46,7 +50,7 @@ def _database_config(is_dev: bool) -> dict:
         raise RuntimeError("Set CLOUD_SQL_INSTANCE or DATABASE_URL outside development")
     if url.startswith("sqlite"):
         # SQLite picks its own pool, which may not take a size.
-        engine_options = {"pool_pre_ping": True}
+        engine_options = {"pool_pre_ping": True, "hide_parameters": True}
     return dict(SQLALCHEMY_DATABASE_URI=url, SQLALCHEMY_ENGINE_OPTIONS=engine_options)
 
 
