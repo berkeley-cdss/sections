@@ -54,7 +54,9 @@ jobs:
       cancel-in-progress: false
     environment:
       name: production
-      url: ${{ steps.deploy.outputs.url }}
+      # Not the deploy step's URL: that's the run.app one, which is closed to the
+      # internet (--ingress below).
+      url: https://sections.berkeley.edu
     permissions:
       contents: read
       # Lets google-github-actions/auth exchange GitHub's OIDC token for GCP
@@ -209,9 +211,10 @@ jobs:
           # Network (see docs/deploying.md, "Outbound network"): every outbound
           # request leaves through the cdss-web-apps-nat Cloud NAT, from the fixed
           # address that the Cal 1 Card API (C1C) allowlists for roster photos.
-          # Ingress (see docs/deploying.md, "Load balancer"): only the
-          # cdss-web-apps load balancer can reach the service, so nobody can skip it
-          # and write their own X-Forwarded-For entry (TRUSTED_PROXY_HOPS below).
+          # Ingress (see docs/deploying.md, "Load Balancer"): the internet can reach the
+          # service only through the cdss-web-apps load balancer, so nobody outside
+          # can skip it and write their own X-Forwarded-For entry
+          # (TRUSTED_PROXY_HOPS below). Workloads inside the project still can.
           # Removing a flag here doesn't reset it: set the new value (say
           # --min-instances=0) for one deploy instead.
           flags: >-
