@@ -8,7 +8,7 @@ Functions marked with the `@api` decorator are also exposed at `/offerings/<canv
 - can't list, create, revoke or rotate keys. Do that on the Admin page, where any admin can revoke any key in the course and rotate their own;
 - can't sync the course with bCourses (`preview_bcourses_sync`, `sync_bcourses`) or merge students (`merge_students`). Do those on the Admin page too, under Roster Management.
 
-Only a hash of each key is stored, so a key is shown once, when it's made. Every request made with a key is logged (`sections.api_keys`) with the key, its owner, the function and who it ran as. After 10 failed key attempts in 15 minutes, a client is refused (HTTP 429) until the window passes. Clients are told apart by `X-Forwarded-For`, so behind a load balancer set `TRUSTED_PROXY_HOPS=1`; otherwise every request looks like it came from the load balancer, and 10 bad attempts from anyone lock out everyone.
+Only a hash of each key is stored, so a key is shown once, when it's made. Every request made with a key is logged (`sections.api_keys`) with the key, its owner, the function and who it ran as. After 10 failed key attempts in 15 minutes, a client is refused (HTTP 429) until the window passes. Clients are told apart by `X-Forwarded-For`, so behind a load balancer set `TRUSTED_PROXY_HOPS=1` and close the service to everything else, as production does (see [Load Balancer](deploying.md#load-balancer)); otherwise every request looks like it came from the load balancer, and 10 bad attempts from anyone lock out everyone.
 
 ## Functions
 

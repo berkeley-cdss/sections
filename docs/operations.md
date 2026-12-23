@@ -86,7 +86,7 @@ For a secret, use `--update-secrets=NAME=<secret>:latest`, after letting `sectio
 gcloud run services describe sections-staging --region=us-west1 --project=staging-cdss-web-apps
 ```
 
-Staging's variables are production's, except that `FLASK_ENV` is `staging`, `CLOUD_SQL_INSTANCE`, `DB_USER` and `GOOGLE_SERVICE_ACCOUNT_EMAIL` name staging's instance and account, and there are no `C1C_API_` settings. `RUN_MIGRATIONS` is always `true`.
+Staging's variables are production's, except that `FLASK_ENV` is `staging`, `CLOUD_SQL_INSTANCE`, `DB_USER` and `GOOGLE_SERVICE_ACCOUNT_EMAIL` name staging's instance and account, and there are no `C1C_API_` settings or `TRUSTED_PROXY_HOPS`. Don't add `TRUSTED_PROXY_HOPS`: staging is reached directly, not through the [load balancer](deploying.md#load-balancer), so anyone could get around the failed API key limit with a made-up `X-Forwarded-For`. `RUN_MIGRATIONS` is always `true`.
 
 Staging's images are deleted after 14 days, except for the 15 newest of each app's `main` builds. A release copies its image from staging, so tag a commit while its image is still there. Production keeps its own copy of each release, for rollbacks. There, images older than 30 days are deleted, except for the 10 newest, so you can roll back through the last 10 releases, and to any others from the last 30 days.
 

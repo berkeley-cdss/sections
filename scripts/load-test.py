@@ -38,7 +38,7 @@ import requests
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--url", required=True, help="the deployment, e.g. https://sections-….run.app")
+    parser.add_argument("--url", required=True, help="the deployment, e.g. https://sections.berkeley.edu (production's run.app URL is closed to the internet)")
     parser.add_argument("--course", required=True, help="the course's Canvas ID")
     parser.add_argument("--users", type=int, default=50, help="virtual students at once (default 50)")
     parser.add_argument("--duration", type=int, default=60, help="seconds, after ramping up (default 60)")
