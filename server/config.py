@@ -31,8 +31,9 @@ def _database_config(is_dev: bool) -> dict:
     # "Production Scaling" budget counts on (SQLAlchemy's default allows 15): one
     # per thread (Dockerfile). A request uses one at a time: schema_check's closes
     # before the request's own session opens one. Replaced for SQLite below.
-    # hide_parameters: a failed statement's error leaves out its values, which can be Canvas
-    # access tokens or students' details, as errors are logged and sent to Sentry.
+    # hide_parameters leaves a failed statement's values, which can be Canvas access tokens or
+    # students' details, out of the error SQLAlchemy logs. Postgres's own message can still quote
+    # a row or key.
     engine_options = {"pool_pre_ping": True, "hide_parameters": True,
                       "pool_size": int(os.getenv("GUNICORN_THREADS") or 8), "max_overflow": 0}
     instance = os.getenv("CLOUD_SQL_INSTANCE")
